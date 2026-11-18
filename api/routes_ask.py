@@ -390,8 +390,15 @@ def _member_overlays(session, principal, connection) -> dict[str, OverlaySpec]:
 
 
 def _registry_columns(session, connection_id: int) -> list[Column]:
+    # Ordered by id, the order introspection wrote the columns in. The order
+    # is part of what both models see -- the columns in Model A's table text
+    # and in Model B's schema -- and training reads the registry in this
+    # same order (ml/warehouse.py). Without ORDER BY, Postgres returns rows
+    # in whatever order they sit on disk.
     rows = session.scalars(
-        select(SchemaColumn).where(SchemaColumn.connection_id == connection_id)
+        select(SchemaColumn)
+        .where(SchemaColumn.connection_id == connection_id)
+        .order_by(SchemaColumn.id)
     ).all()
     return [
         Column(

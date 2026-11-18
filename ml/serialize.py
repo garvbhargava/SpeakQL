@@ -78,3 +78,60 @@ def training_context(columns: list[Column], gold: list[str],
     """The compact serialisation CodeT5 is trained on."""
     chosen = choose_tables(columns, gold, rng, max_tables=max_tables)
     return context_object(columns, chosen).compact
+
+
+# What the API sends for a warehouse question: the tables retrieval keeps
+# (DEFAULT_K = 8, fewer past the margin) plus up to three join bridges. On the
+# six-table warehouse that was always all six; on eighteen it is 3 to 11.
+WAREHOUSE_TABLES = (3, 11)
+# Tokens kept free for "question: ... | schema: " when a schema is cut to fit
+# the model's input window.
+QUESTION_TOKENS = 40
+
+
+def warehouse_context(columns: list[Column], gold: list[str], rng: random.Random,
+                      *, fits=None) -> str:
+    """The compact schema a warehouse question is trained with."""
+    return warehouse_schema_context(columns, gold, rng, fits=fits).compact
+
+
+def warehouse_schema_context(columns: list[Column], gold: list[str],
+                             rng: random.Random, *, fits=None) -> SchemaContext:
+    """The schema a warehouse question is trained and evaluated with, shaped
+    like what the API sends -- both forms, as the route hands them over.
+
+    `columns` are the registry's own (ml/warehouse.py registry_columns), so
+    nullability is marked exactly as serving marks it. The gold tables are
+    always present; half the distractors are tables joined to them by a
+    foreign key -- what retrieval and the join bridges actually add -- and the
+    rest are any other table. `fits(text)` drops distractors until the input
+    fits the model's window; gold tables are never dropped.
+    """
+    available = sorted({c.table_name for c in columns})
+    gold = [g for g in gold if g in available]
+    count = min(len(available), max(len(gold), rng.randint(*WAREHOUSE_TABLES)))
+
+    joined: set[str] = set()
+    for column in columns:
+        target = column.references_to.split(".")[-2] if column.references_to else None
+        if column.table_name in gold and target:
+            joined.add(target)
+        if target in gold:
+            joined.add(column.table_name)
+    near = sorted(t for t in joined if t not in gold)
+    far = sorted(t for t in available if t not in gold and t not in joined)
+    rng.shuffle(near)
+    rng.shuffle(far)
+
+    need = count - len(gold)
+    take = min(len(near), (need + 1) // 2)
+    distractors = near[:take] + far[: need - take]
+    distractors += near[take:take + (need - len(distractors))]
+    chosen = list(gold) + distractors
+    rng.shuffle(chosen)
+
+    context = context_object(columns, chosen)
+    while fits is not None and not fits(context.compact) and len(chosen) > len(gold):
+        chosen.remove(next(t for t in reversed(chosen) if t not in gold))
+        context = context_object(columns, chosen)
+    return context

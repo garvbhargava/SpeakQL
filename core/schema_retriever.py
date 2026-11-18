@@ -153,17 +153,31 @@ class LexicalRetriever(Retriever):
 # ------------------------------------------------------------- embedding ----
 
 def table_document(table: str, columns: Iterable[str],
-                   description: str | None = None) -> str:
+                   descriptions: Iterable[str | None] | None = None) -> str:
     """What a table looks like to Model A.
+
+    Each column carries its own description when it has one --
+    "amount (amount of an order, in money)". Column names alone cannot tell
+    orders.amount from purchase_orders.amount; the descriptions can. Until
+    v6.1 the API appended only the first column description it found (the
+    primary key's, "identifier of a ...") and training appended none, so the
+    model was never shown the text it was searched with.
 
     **This is a contract with ml/**: the index is built from this text and the
     model was trained on it. Change it and both have to be rebuilt, or
     retrieval quietly gets worse with nothing to show why.
+    tests/test_retriever_text.py checks that serving and training build it
+    identically for every table of the seeded warehouse.
     """
-    text = f"table {table} with columns {', '.join(columns)}"
-    if description:
-        text += f". {description}"
-    return text
+    names = list(columns)
+    if descriptions is not None:
+        notes = list(descriptions)
+        if len(notes) != len(names):
+            raise ValueError(f"{table}: {len(names)} columns but "
+                             f"{len(notes)} descriptions")
+        names = [f"{name} ({note})" if note else name
+                 for name, note in zip(names, notes)]
+    return f"table {table} with columns {', '.join(names)}"
 
 
 class EmbeddingRetriever(Retriever):
@@ -223,10 +237,11 @@ class EmbeddingRetriever(Retriever):
         return self._model
 
     def _index_for(self, by_table: dict[str, list[Column]]):
-        """Embed each table once, and keep it. Keyed by the schema itself, so
-        a reindex that changes a column invalidates the entry."""
+        """Embed each table once, and keep it. Keyed by the schema itself --
+        names and descriptions, since both are in the embedded text -- so a
+        reindex that changes either invalidates the entry."""
         key = tuple(sorted(
-            (table, tuple(c.column_name for c in columns))
+            (table, tuple((c.column_name, c.description) for c in columns))
             for table, columns in by_table.items()
         ))
         if key in self._cache:
@@ -238,7 +253,7 @@ class EmbeddingRetriever(Retriever):
             table_document(
                 name.split(".")[-1],
                 [c.column_name for c in by_table[name]],
-                next((c.description for c in by_table[name] if c.description), None),
+                [c.description for c in by_table[name]],
             )
             for name in names
         ]

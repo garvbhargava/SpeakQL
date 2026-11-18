@@ -7,8 +7,9 @@
 
 # Training data and checkpoints are hundreds of megabytes and are NOT baked in:
 # compose mounts ml/checkpoints read-only, so retraining does not mean
-# rebuilding the image.
-ml/data/
+# rebuilding the image. The synthetic pairs (ml/data/synth, about 1 MB) are
+# committed and are kept: tests/test_synth.py checks them in the container.
+ml/data/spider/
 ml/checkpoints/
 ml/results/*.log
 
