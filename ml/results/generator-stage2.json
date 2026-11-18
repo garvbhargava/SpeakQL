@@ -4,58 +4,58 @@
   "started_from": "/srv/ml/checkpoints/generator-stage1",
   "with_spider": true,
   "spider_examples": 7000,
-  "warehouse_examples": 1491,
-  "examples": 8491,
+  "warehouse_examples": 1669,
+  "examples": 8669,
   "epochs": 6.0,
   "batch": 8,
   "accumulate": 2,
   "lr": 5e-05,
-  "steps": 3186,
+  "steps": 3252,
   "max_input": 384,
   "max_target": 160,
   "device": "cpu",
   "threads": 10,
   "resumes": 0,
-  "fingerprint": "e76aff44a7029fd39162305f6c2bad671da8003f257ff52b64e9e4799232e133",
-  "sha256": "daf383eda8b5e54268eb7c6679df50bb6b1214ff7690cbb8df71508bd54d2daa",
+  "fingerprint": "41777c3fcb40fd6d4c44b133ba037e2c5b9158f9507da49752863de8deabf5b3",
+  "sha256": "c631b3991dd35d38e1ee46c3ffd614f3119b0874ba42ffdb8c286aa71bd9f34f",
   "history": [
     {
       "epoch": 1,
-      "step": 531,
-      "dev_loss": 0.17920562326908113,
-      "minutes": 40.2
+      "step": 542,
+      "dev_loss": 0.17496094310825522,
+      "minutes": 46.2
     },
     {
       "epoch": 2,
-      "step": 1062,
-      "dev_loss": 0.09174110414460301,
-      "minutes": 88.5
+      "step": 1084,
+      "dev_loss": 0.07498865921727636,
+      "minutes": 93.8
     },
     {
       "epoch": 3,
-      "step": 1593,
-      "dev_loss": 0.06459233006462455,
-      "minutes": 134.0
+      "step": 1626,
+      "dev_loss": 0.047971141069534824,
+      "minutes": 141.2
     },
     {
       "epoch": 4,
-      "step": 2124,
-      "dev_loss": 0.050625355821102856,
-      "minutes": 177.3
+      "step": 2168,
+      "dev_loss": 0.03705394248456948,
+      "minutes": 186.5
     },
     {
       "epoch": 5,
-      "step": 2655,
-      "dev_loss": 0.03961828131577931,
-      "minutes": 220.7
+      "step": 2710,
+      "dev_loss": 0.03152981502088634,
+      "minutes": 229.0
     },
     {
       "epoch": 6,
-      "step": 3186,
-      "dev_loss": 0.037083207635441796,
-      "minutes": 263.8
+      "step": 3252,
+      "dev_loss": 0.02936014648135328,
+      "minutes": 271.8
     }
   ],
-  "minutes": 263.8,
+  "minutes": 271.9,
   "checkpoint": "/srv/ml/checkpoints/generator"
 }
