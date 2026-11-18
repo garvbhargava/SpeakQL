@@ -14,11 +14,19 @@ Four numbers per model, because each hides something the others catch:
                          refuses is not a safety problem -- refusal works --
                          but it is a useless one.
 
-The inputs are built exactly as training builds them (ml/serialize.py
-warehouse_schema_context, from the registry's own columns): the gold tables
-plus distractors, 3 to 11 tables, so execution accuracy here assumes retrieval
-found the gold tables -- an upper bound with respect to retrieval. These are
-numbers on the synthetic held-out shapes; §14.1's hand-written set is step 8's.
+Two ways to build each question's schema, both from the registry's own
+columns and the trained retriever, never averaged together:
+
+    --inputs training   as training builds it (ml/serialize.py
+                        training_schema_context): what the API would send,
+                        plus any gold table retrieval missed -- an upper
+                        bound with respect to retrieval
+    --inputs api        what the API sends (api_schema_context): its
+                        retriever, its cut, its join paths, nothing added.
+                        What the product does.
+
+These are numbers on the synthetic held-out shapes; §14.1's hand-written set
+is step 8's.
 
 And two slices of the test set, never averaged together:
 
@@ -43,6 +51,7 @@ import json
 import os
 import random
 import time
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -50,8 +59,10 @@ import sqlglot
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from core.validator import Permitted, validate
-from ml.paths import GENERATOR, RESULTS, SYNTH, read_jsonl
-from ml.serialize import QUESTION_TOKENS, warehouse_schema_context
+from ml.paths import GENERATOR, RESULTS, RETRIEVER, SYNTH, read_jsonl
+from ml.serialize import (
+    QUESTION_TOKENS, api_schema_context, to_input, training_schema_context,
+)
 from ml.synth import warehouse_dsn
 from ml.warehouse import registry_columns
 
@@ -194,6 +205,12 @@ def main() -> None:
     parser.add_argument("--out", default="generator-accuracy.json",
                         help="file in ml/results to write -- use a second name "
                              "to keep a stage-1-only run beside the final one")
+    parser.add_argument("--inputs", choices=("training", "api"), default="training",
+                        help="training: each schema built as training builds it, "
+                             "every gold table in it -- an upper bound with respect "
+                             "to retrieval. api: built by the API's own path (Model "
+                             "A, its cut, the join paths), so a table retrieval "
+                             "missed is missing here too -- what the product does")
     args = parser.parse_args()
 
     from sqlalchemy import create_engine  # noqa: PLC0415
@@ -201,6 +218,8 @@ def main() -> None:
     from core.sql_generator import CodeT5Generator, GemmaGenerator  # noqa: PLC0415
 
     from transformers import AutoTokenizer  # noqa: PLC0415
+
+    from core.schema_retriever import EmbeddingRetriever  # noqa: PLC0415
 
     rng = random.Random(SEED)
     columns = registry_columns()
@@ -214,12 +233,24 @@ def main() -> None:
     rows = list(read_jsonl(test_file))
     if args.limit:
         rows = rows[: args.limit]
+    retriever = EmbeddingRetriever(str(RETRIEVER))
+    if not retriever.available():
+        raise SystemExit(f"no retriever checkpoint at {RETRIEVER}; both kinds of "
+                         "input are built from Model A's ranking")
+
+    sent: Counter = Counter()
+    gold_missing = over_window = 0
     for row in rows:
-        # Built exactly as training builds it, with a generator of its own per
-        # question, so every run and every model sees the same inputs.
-        row["_schema"] = warehouse_schema_context(
-            columns, row["tables"], random.Random(f"{SEED}:eval:{row['question']}"),
-            fits=fits)
+        if args.inputs == "api":
+            row["_schema"] = api_schema_context(retriever, columns, row["question"])
+        else:
+            row["_schema"] = training_schema_context(
+                retriever, columns, row["question"], row["tables"], fits=fits)
+        names = {t.split(".")[-1] for t in row["_schema"].tables}
+        sent[len(names)] += 1
+        gold_missing += not set(row["tables"]) <= names
+        over_window += len(tokenizer(
+            to_input(row["question"], row["_schema"].compact)).input_ids) > MAX_INPUT
 
     engine = create_engine(warehouse_dsn(), future=True)
     everything: dict[str, dict] = {}
@@ -237,7 +268,12 @@ def main() -> None:
                 checkpoint=args.checkpoint,
                 checkpoint_sha256=_sha256(Path(args.checkpoint) / "model.safetensors"),
                 test_file_sha256=_sha256(test_file),
-                measured_on="synthetic held-out test split (ml/data/synth/test.jsonl)")
+                measured_on="synthetic held-out test split (ml/data/synth/test.jsonl)",
+                inputs=args.inputs,
+                retriever_sha256=_sha256(RETRIEVER / "model.safetensors"),
+                tables_sent={str(k): v for k, v in sorted(sent.items())},
+                gold_table_missing=gold_missing,
+                inputs_over_window=over_window)
         else:
             print(f"no generator checkpoint at {args.checkpoint}; train it first")
 

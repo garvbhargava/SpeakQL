@@ -3,8 +3,9 @@
     recall@k is §12.2's share of needed tables; strict_recall@k is all of them
     the valid-query rate counts what runs, and a refused statement is not run
     a folder swap interrupted at any moment leaves one complete folder
-    warehouse inputs look like what the API sends: gold tables always, 3 to
-    11 tables, nullability as the registry has it
+    a warehouse input is what the API sends for the question, plus any gold
+    table retrieval missed: 3 to 11 tables, neighbours the API's own,
+    nullability as the registry has it
     a Spider row keeps its own schema in the stage-2 mix
     a resume is refused when the data or the settings changed
     no retriever batch holds the same table text twice
@@ -12,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 from argparse import Namespace
 from pathlib import Path
@@ -23,7 +25,8 @@ from ml import generator_eval, retriever_eval
 from ml.generator_train import build_examples, fingerprint
 from ml.paths import replace_folder, settle_folder
 from ml.retriever_train import batches_without_duplicates
-from ml.serialize import WAREHOUSE_TABLES, warehouse_schema_context
+from core.schema_retriever import MAX_SENT, MIN_SENT, EmbeddingRetriever
+from ml.serialize import api_schema_context, training_schema_context
 from scripts.seed_warehouse import ADDED_COLUMNS, FOREIGN_KEYS, TABLES
 
 NULLABLE = set(ADDED_COLUMNS) | {("shipments", "order_id"), ("shipments", "units"),
@@ -158,26 +161,63 @@ def test_an_interrupted_swap_finishes(tmp_path):
 
 # ====================================================== warehouse inputs ====
 
-def test_warehouse_inputs_look_like_what_the_api_sends():
-    columns = _warehouse()
-    for seed in range(50):
-        gold = random.Random(seed).sample(sorted(TABLES), random.Random(seed).randint(1, 3))
-        context = warehouse_schema_context(columns, gold, random.Random(seed))
-        sent = [part.split(" : ")[0] for part in context.compact.split(" | ")]
-        assert set(gold) <= set(sent)
-        assert WAREHOUSE_TABLES[0] <= len(sent) <= WAREHOUSE_TABLES[1]
-        assert len(sent) >= len(gold)
-    compact = warehouse_schema_context(columns, ["shipments"], random.Random(1)).compact
+class _ArbitraryEncoder:
+    """A stand-in for MiniLM: a fixed, arbitrary unit vector per text, so a
+    question ranks the tables in some order and the real retriever's rule --
+    MIN_SENT, MARGIN, MAX_SENT -- decides what is sent."""
+
+    def encode(self, texts, **kwargs):
+        import numpy as np  # noqa: PLC0415
+        vectors = []
+        for text in texts:
+            key = text.split(" with columns")[0]          # the table's name, or the question
+            seed = int(hashlib.sha256(key.encode()).hexdigest()[:8], 16)
+            vector = np.random.default_rng(seed).normal(size=16)
+            vectors.append(vector / np.linalg.norm(vector))
+        return np.array(vectors, dtype="float32")
+
+
+def _retriever() -> EmbeddingRetriever:
+    retriever = EmbeddingRetriever(checkpoint="ignored")
+    retriever._model = _ArbitraryEncoder()        # noqa: SLF001 - that is the seam
+    return retriever
+
+
+def _names(context) -> list[str]:
+    return [table.split(".")[-1] for table in context.tables]
+
+
+def test_a_warehouse_input_is_what_the_api_sends_plus_missed_gold():
+    columns, retriever = _warehouse(), _retriever()
+    exact = 0
+    for seed in range(60):
+        pick = random.Random(seed)
+        gold = pick.sample(sorted(TABLES), pick.randint(1, 3))
+        question = f"question number {seed}"
+        trained = training_schema_context(retriever, columns, question, gold)
+        served = api_schema_context(retriever, columns, question)
+
+        sent = _names(trained)
+        assert set(gold) <= set(sent), "the target names a table the input lacks"
+        assert MIN_SENT <= len(sent) <= MAX_SENT
+        assert set(sent) - set(gold) <= set(_names(served)),             "a neighbour the API would not send"
+        if set(gold) <= set(_names(served)):
+            assert trained.compact == served.compact, "not the API's own input"
+            exact += 1
+    assert exact, "retrieval never found the gold tables; the check above never ran"
+
+    compact = training_schema_context(retriever, columns, "units", ["shipments"]).compact
     shipments = next(p for p in compact.split(" | ") if p.startswith("shipments : "))
     assert "units?" in shipments and "carrier?" not in shipments
 
 
-def test_a_schema_that_does_not_fit_loses_distractors_not_gold():
+def test_a_schema_that_does_not_fit_loses_neighbours_never_gold_never_below_three():
     columns = _warehouse()
-    context = warehouse_schema_context(
-        columns, ["orders"], random.Random(3), fits=lambda text: text.count("|") < 1)
-    assert context.compact.startswith("orders : ")
-    assert " | " not in context.compact
+    context = training_schema_context(
+        _retriever(), columns, "how many orders", ["orders"],
+        fits=lambda text: text.count("|") < 1)
+    assert "orders" in _names(context)
+    assert len(_names(context)) == MIN_SENT
 
 
 def test_a_spider_row_keeps_its_own_schema_in_the_mix():
@@ -187,7 +227,8 @@ def test_a_spider_row_keeps_its_own_schema_in_the_mix():
     warehouse = {"question": "How many orders?", "sql": "SELECT COUNT(*) FROM orders",
                  "tables": ["orders"], "template": "x"}
     (spider_input, _), (warehouse_input, _) = build_examples(
-        [spider, warehouse], random.Random(0), warehouse=_warehouse())
+        [spider, warehouse], random.Random(0), warehouse=_warehouse(),
+        retriever=_retriever())
     assert "singer : singer_id? , name?" in spider_input
     assert "orders : " in warehouse_input and "singer" not in warehouse_input
 

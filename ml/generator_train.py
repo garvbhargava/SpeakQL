@@ -47,11 +47,11 @@ import time
 from pathlib import Path
 
 from ml.paths import (  # noqa: E402 - sets USE_TF before transformers loads
-    GENERATOR, GENERATOR_STAGE1, RESULTS, SPIDER, SYNTH, read_jsonl, replace_folder,
-    settle_folder,
+    GENERATOR, GENERATOR_STAGE1, RESULTS, RETRIEVER, SPIDER, SYNTH, read_jsonl,
+    replace_folder, settle_folder,
 )
 from ml.serialize import (
-    QUESTION_TOKENS, columns_for, to_input, training_context, warehouse_context,
+    QUESTION_TOKENS, columns_for, to_input, training_context, training_schema_context,
 )
 
 BASE_MODEL = "Salesforce/codet5-small"
@@ -88,6 +88,18 @@ def _warehouse_columns():
     return registry_columns()
 
 
+def _trained_retriever():
+    """Model A as the API loads it. Stage 2 builds every warehouse input from
+    its ranking, so a missing checkpoint stops the run rather than quietly
+    training on some other schema."""
+    from core.schema_retriever import EmbeddingRetriever  # noqa: PLC0415
+    retriever = EmbeddingRetriever(str(RETRIEVER))
+    if not retriever.available():
+        raise SystemExit(f"no retriever checkpoint at {RETRIEVER}; train it first "
+                         "(python -m ml.retriever_train)")
+    return retriever
+
+
 def balance(rows: list[dict], target: int, rng: random.Random) -> list[dict]:
     """Give every question SHAPE the same weight, whatever its slots allow.
 
@@ -97,9 +109,8 @@ def balance(rows: list[dict], target: int, rng: random.Random) -> list[dict]:
     on that, the model learns the shapes it saw two hundred times and fumbles
     the ones it saw three, which is exactly backwards.
 
-    Repeats are not duplicates: the schema handed to the model is built per
-    example with a different set of distractor tables in a different order,
-    so a repeated pair is a genuinely different input with the same answer.
+    A repeated warehouse pair is the same input again: its schema is what
+    the API would send for that question, and the API sends one.
     """
     if not target:
         return rows
@@ -143,12 +154,14 @@ def balance(rows: list[dict], target: int, rng: random.Random) -> list[dict]:
 
 
 def build_examples(rows: list[dict], rng: random.Random, *, warehouse=None,
-                   fits=None) -> list[tuple[str, str]]:
+                   retriever=None, fits=None) -> list[tuple[str, str]]:
     """(model input, target SQL) per row.
 
     A row that carries its own schema (Spider) is serialised from it; a
-    warehouse row gets the registry's columns, shaped like what the API sends
-    (ml/serialize.py warehouse_context). Same functions at evaluation time.
+    warehouse row gets what the API would send for its question -- the
+    trained retriever's ranking under the API's own rule, plus any gold table
+    it missed (ml/serialize.py training_schema_context). Same function at
+    evaluation time.
     """
     examples: list[tuple[str, str]] = []
     for row in rows:
@@ -156,7 +169,11 @@ def build_examples(rows: list[dict], rng: random.Random, *, warehouse=None,
             columns = columns_for(row["schema"]["tables"], row["schema"]["foreign_keys"])
             schema = training_context(columns, row["tables"], rng)
         else:
-            schema = warehouse_context(warehouse, row["tables"], rng, fits=fits)
+            if retriever is None:
+                raise ValueError("a warehouse row needs the retriever: its schema is "
+                                 "what the API would send for it")
+            schema = training_schema_context(
+                retriever, warehouse, row["question"], row["tables"], fits=fits).compact
         examples.append((to_input(row["question"], schema), row["sql"]))
     return examples
 
@@ -242,12 +259,14 @@ def main() -> None:
         print(f"balanced {before} -> {len(train_rows)} rows, "
               f"{args.balance} per question shape")
     warehouse = _warehouse_columns() if args.stage == 2 else None
+    retriever = _trained_retriever() if args.stage == 2 else None
     # Spider rows join after balance(), which groups by template and would
     # throw all 7,000 into one shape.
-    train = build_examples(train_rows + spider_rows, rng, warehouse=warehouse, fits=fits)
+    train = build_examples(train_rows + spider_rows, rng, warehouse=warehouse,
+                           retriever=retriever, fits=fits)
     # Dev has its own generator, so mixing Spider in does not change its inputs.
     dev = build_examples(dev_rows, random.Random(f"{SEED}:dev"),
-                         warehouse=warehouse, fits=fits)
+                         warehouse=warehouse, retriever=retriever, fits=fits)
     print(f"stage {args.stage}: {len(train)} training examples "
           f"({len(train_rows)} {'warehouse' if args.stage == 2 else 'Spider'}"
           f"{f' + {len(spider_rows)} Spider' if spider_rows else ''}), "
@@ -256,7 +275,9 @@ def main() -> None:
     print("example target:\n  " + train[0][1][:200])
 
     files = [SPIDER / "train.jsonl"] if (args.stage == 1 or args.with_spider) else []
-    files += [SYNTH / "train.jsonl", SYNTH / "dev.jsonl"] if args.stage == 2 else []
+    # The retriever's weights too: they decide every warehouse input.
+    files += ([SYNTH / "train.jsonl", SYNTH / "dev.jsonl", RETRIEVER / "model.safetensors"]
+              if args.stage == 2 else [])
     files += [SPIDER / "dev.jsonl"] if args.stage == 1 else []
     run_id = fingerprint(args, files, warehouse)
 
