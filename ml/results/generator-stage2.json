@@ -2,53 +2,60 @@
   "stage": 2,
   "base_model": "Salesforce/codet5-small",
   "started_from": "/srv/ml/checkpoints/generator-stage1",
-  "resumed_from": null,
-  "examples": 1290,
+  "with_spider": true,
+  "spider_examples": 7000,
+  "warehouse_examples": 1491,
+  "examples": 8491,
   "epochs": 6.0,
   "batch": 8,
   "accumulate": 2,
   "lr": 5e-05,
-  "steps": 486,
+  "steps": 3186,
   "max_input": 384,
   "max_target": 160,
+  "device": "cpu",
+  "threads": 10,
+  "resumes": 0,
+  "fingerprint": "e76aff44a7029fd39162305f6c2bad671da8003f257ff52b64e9e4799232e133",
+  "sha256": "daf383eda8b5e54268eb7c6679df50bb6b1214ff7690cbb8df71508bd54d2daa",
   "history": [
     {
       "epoch": 1,
-      "step": 81,
-      "dev_loss": 0.09235076134403547,
-      "minutes": 6.1
+      "step": 531,
+      "dev_loss": 0.17920562326908113,
+      "minutes": 40.2
     },
     {
       "epoch": 2,
-      "step": 162,
-      "dev_loss": 0.03687964969625076,
-      "minutes": 12.1
+      "step": 1062,
+      "dev_loss": 0.09174110414460301,
+      "minutes": 88.5
     },
     {
       "epoch": 3,
-      "step": 243,
-      "dev_loss": 0.026074899391581616,
-      "minutes": 18.0
+      "step": 1593,
+      "dev_loss": 0.06459233006462455,
+      "minutes": 134.0
     },
     {
       "epoch": 4,
-      "step": 324,
-      "dev_loss": 0.019368318344155946,
-      "minutes": 23.9
+      "step": 2124,
+      "dev_loss": 0.050625355821102856,
+      "minutes": 177.3
     },
     {
       "epoch": 5,
-      "step": 405,
-      "dev_loss": 0.014612144689696531,
-      "minutes": 29.8
+      "step": 2655,
+      "dev_loss": 0.03961828131577931,
+      "minutes": 220.7
     },
     {
       "epoch": 6,
-      "step": 486,
-      "dev_loss": 0.014969046662251155,
-      "minutes": 36.1
+      "step": 3186,
+      "dev_loss": 0.037083207635441796,
+      "minutes": 263.8
     }
   ],
-  "minutes": 36.1,
+  "minutes": 263.8,
   "checkpoint": "/srv/ml/checkpoints/generator"
 }

@@ -1,29 +1,35 @@
 {
   "codet5-small": {
-    "model": "codet5-small (Spider only, no in-domain stage)",
-    "n": 299,
-    "exact": 0,
-    "execution": 5,
-    "validator": 285,
+    "model": "codet5-small (Spider only)",
+    "n": 263,
+    "exact": 3,
+    "execution": 7,
+    "valid": 68,
+    "validator": 247,
     "unrunnable_gold": 0,
+    "errors": 0,
     "by_kind": {
       "new phrasing": {
-        "n": 279,
-        "exact": 0,
-        "execution": 5,
-        "validator": 270,
-        "exact_pct": 0.0,
-        "execution_pct": 1.8,
-        "validator_pct": 96.8
+        "n": 202,
+        "exact": 3,
+        "execution": 7,
+        "valid": 52,
+        "validator": 194,
+        "exact_pct": 1.5,
+        "execution_pct": 3.5,
+        "valid_pct": 25.7,
+        "validator_pct": 96.0
       },
       "new shape": {
-        "n": 20,
+        "n": 61,
         "exact": 0,
         "execution": 0,
-        "validator": 15,
+        "valid": 16,
+        "validator": 53,
         "exact_pct": 0.0,
         "execution_pct": 0.0,
-        "validator_pct": 75.0
+        "valid_pct": 26.2,
+        "validator_pct": 86.9
       }
     },
     "examples": [
@@ -40,46 +46,51 @@
         "predicted": "SELECT region_name FROM regions GROUP BY region_name ORDER BY COUNT(*) DESC NULLS LAST LIMIT 1"
       },
       {
-        "question": "Top region for November 2025",
+        "question": "Top region for July 2026",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-11-01' AND '2025-11-30' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT t1.region_name FROM regions AS t1 JOIN orders AS t2 ON t1.region_id = t2.region_id WHERE t2.name = 'November 2025'"
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT region_name FROM regions WHERE year = 2026 GROUP BY region_name ORDER BY COUNT(*) DESC NULLS LAST LIMIT 1"
       },
       {
-        "question": "Top region for the fourth quarter of 2025",
+        "question": "Top region for September 2025",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-10-01' AND '2025-12-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT region_name FROM regions WHERE qty = 2025 GROUP BY region_name ORDER BY COUNT(*) DESC NULLS LAST LIMIT 1"
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-09-01' AND '2025-09-30' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT t1.region_name FROM regions AS t1 JOIN shipments AS t2 ON t1.region_id = t2.region_id WHERE t2.city = 'September 2025'"
       },
       {
-        "question": "Top region for December 2025",
+        "question": "Top region for February 2025",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-12-01' AND '2025-12-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT region_name FROM regions WHERE region_name = 'December 2025'"
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-02-01' AND '2025-02-28' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT region_name FROM regions WHERE year < 2025"
       },
       {
-        "question": "Top region for 2025",
+        "question": "Give me North's sales total",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT region_name FROM regions WHERE region_id = 2025"
+        "gold": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE r.region_name = 'North'",
+        "predicted": "SELECT SUM(amount) FROM orders AS t1 JOIN orders AS t2 ON t1.customer_id = t2.customer_id WHERE t2.name = 'North'"
       },
       {
-        "question": "Top region for Q4 2025",
+        "question": "Give me West's sales total",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-10-01' AND '2025-12-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT t1.region_name FROM regions AS t1 JOIN orders AS t2 ON t1.region_id = t2.region_id WHERE t2.qty = 2025"
+        "gold": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE r.region_name = 'West'",
+        "predicted": "SELECT SUM(amount) FROM warehouses"
       },
       {
-        "question": "Top region for October 2025",
+        "question": "Give me South's sales total",
         "kind": "new phrasing",
-        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date BETWEEN '2025-10-01' AND '2025-10-31' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
-        "predicted": "SELECT region_name FROM regions WHERE region_name = 'October 2025'"
+        "gold": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE r.region_name = 'South'",
+        "predicted": "SELECT SUM(amount) FROM orders AS t1 JOIN customer_id AS t2 ON t1.customer_id = t2.customer_id GROUP BY t1.customer_id"
       }
     ],
-    "seconds": 254.9,
-    "ms_per_question": 853,
-    "exact_pct": 0.0,
-    "execution_pct": 1.7,
-    "validator_pct": 95.3
+    "seconds": 234.9,
+    "ms_per_question": 893,
+    "exact_pct": 1.1,
+    "execution_pct": 2.7,
+    "valid_pct": 25.9,
+    "validator_pct": 93.9,
+    "checkpoint": "ml/checkpoints/generator-stage1",
+    "checkpoint_sha256": "3b468f7a95f1e076d6d072a1f7dcd0fbc14729e4e582feca8e5bc770afd9f188",
+    "test_file_sha256": "e89e5df81d1d389e7ca4cacc9881f6a594617c64563e6d7775b2f7bc95dc1c1b",
+    "measured_on": "synthetic held-out test split (ml/data/synth/test.jsonl)"
   }
 }
