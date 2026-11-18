@@ -332,6 +332,328 @@ EXTRA_PHRASINGS: dict[str, tuple[str, ...]] = {
 }
 
 
+# More wordings for the thin shapes, and the count-versus-sum contrasts
+# (step 2, second run). A shape with no slots gets one pair per wording, and
+# the first 18-table model saw 6 or 7 of each: these bring every one to at
+# least 12. They go in BEFORE a template's last wording, which stays the one
+# only the test split asks (wordings()), so the held-out phrasings and the
+# test set are exactly what they were.
+#
+# The contrasts: "the most orders" counts orders and "the highest order
+# value" sums their amounts; "the most shipments" counts shipments and "the
+# most units" sums units. The first model wrote SUM(o.amount) for "which
+# customer placed the most orders?" and SUM(units) ... ORDER BY COUNT(*) for
+# the carriers -- two shapes it could not tell apart, because nothing it was
+# trained on set them side by side.
+MORE_PHRASINGS: dict[str, tuple[str, ...]] = {
+    "customer_count_by_region": (
+        "How many customers do we have in every region?",
+        "Customer numbers for each region",
+        "Tally the customers in each region",
+        "How are our customers spread across the regions?",
+        "Region by region, how many customers are there?",
+    ),
+    "shipments_by_warehouse": (
+        "How many shipments went out of each warehouse?",
+        "Shipment count for every warehouse",
+        "Give me the number of shipments per warehouse",
+        "Warehouse by warehouse, how many shipments were sent?",
+        "Tally the shipments for each warehouse",
+    ),
+    "revenue_by_category": (
+        "How much revenue did each category bring in?",
+        "Give me the sales total for every product category",
+        "What did each category earn us?",
+        "Category by category, how much did we sell?",
+        "Revenue for every category of product",
+    ),
+    "top_category": (
+        "Which category made the most revenue?",
+        "Which product category had the highest sales?",
+        "What is our top selling category by revenue?",
+        "Which category earned us the most?",
+        "Best performing category by sales",
+        "Which category leads on revenue?",
+    ),
+    "product_count_by_category": (
+        "How many products does each category contain?",
+        "Number of products in every category",
+        "Give me the product count for each category",
+        "Category by category, how many products do we carry?",
+        "Tally the products in each category",
+        "How is our product range split across categories?",
+    ),
+    "spend_by_supplier": (
+        "How much have we paid each supplier in purchase orders?",
+        "Total purchase order amount for every supplier",
+        "Give me our spend with each supplier",
+        "Supplier by supplier, how much have we spent?",
+        "What does our purchasing come to for each supplier?",
+    ),
+    "top_supplier_by_spend": (
+        "Which supplier have we paid the most?",
+        "Who is our largest supplier by spend?",
+        "Which supplier has the highest purchase order total?",
+        "Which supplier do we pay the most money to?",
+        "Name the supplier we spend the most with",
+        "Top supplier by total spend",
+    ),
+    "open_purchase_orders": (
+        "How many purchase orders are still waiting to be delivered?",
+        "Count the purchase orders that are still on order",
+        "Number of supplier orders not yet delivered",
+        "How many purchase orders remain unfulfilled?",
+        "How many orders to suppliers have not come in yet?",
+        "How many open orders do we have with suppliers?",
+    ),
+    "average_purchase_order": (
+        "What does a purchase order come to on average?",
+        "Average value of a purchase order",
+        "On average, how much is each order we place with a supplier?",
+        "Mean amount per purchase order",
+        "What is the average amount we pay per purchase order?",
+        "Give me the average purchase order size",
+    ),
+    "latest_purchase_order": (
+        "What date was our last purchase order?",
+        "When did we most recently buy from a supplier?",
+        "Latest purchase order date",
+        "When was the last time we ordered stock from a supplier?",
+        "How recent is our newest purchase order?",
+        "On what day did we place our most recent purchase order?",
+    ),
+    "targets_by_region_2025": (
+        "What was each region's sales target for 2025?",
+        "Give me the 2025 target for every region",
+        "How much were the regions aiming to sell in 2025?",
+        "Sales targets in 2025, region by region",
+        "Total 2025 sales target for each region",
+        "What target did each region have in 2025?",
+    ),
+    "sales_by_employee": (
+        "How much did each employee sell?",
+        "Give me the sales total for every employee",
+        "Order amounts per salesperson",
+        "Employee by employee, how much did they sell?",
+        "What has each sales rep brought in?",
+    ),
+    "top_employee": (
+        "Which salesperson has the highest sales total?",
+        "Which employee has the biggest sales total?",
+        "Our best salesperson by order amount",
+        "Which sales rep sold the most?",
+        "Name our highest selling employee",
+    ),
+    "employees_by_title": (
+        "How many staff do we have in each job title?",
+        "Number of people per job title",
+        "Give me the employee count for every title",
+        "Title by title, how many employees are there?",
+        "How many of our employees hold each role?",
+        "Count the employees in each job title",
+    ),
+    "employee_count_by_region": (
+        "How many staff are based in each region?",
+        "Number of people working in every region",
+        "Give me the employee count for each region",
+        "Region by region, how many employees do we have?",
+        "How many employees does each region have?",
+        "Count the employees in each region",
+    ),
+    "hired_in_2025": (
+        "Which people joined the company in 2025?",
+        "Show the employees who started in 2025",
+        "List everyone we hired in 2025",
+        "Who were our 2025 hires?",
+        "Which staff members were hired during 2025?",
+        "Give me the 2025 new hires",
+    ),
+    "below_reorder_level": (
+        "Which products have fallen below their reorder level?",
+        "What stock is under its reorder level right now?",
+        "Show me the items that need reordering",
+        "Which products should we reorder?",
+        "List stock that is below the reorder point",
+    ),
+    "returns_by_reason": (
+        "How many returns were there for each reason?",
+        "Number of returns per reason",
+        "Give me the return count for every reason",
+        "Why do products get returned, and how often?",
+        "Break the return count down by reason",
+        "Tally the returns by reason",
+    ),
+    "returned_units_by_product": (
+        "How many units of each product came back?",
+        "Total units returned for every product",
+        "Give me the returned quantity per product",
+        "Product by product, how many units were returned?",
+        "Which products have the most units returned?",
+        "Returned units for each product",
+    ),
+    "tickets_by_category": (
+        "How many tickets have we had in each category?",
+        "Number of support tickets per category",
+        "Give me the ticket count for every category",
+        "What do customers raise tickets about, and how often?",
+        "Tally the support tickets by category",
+        "Category by category, how many tickets are there?",
+    ),
+    "tickets_by_priority": (
+        "How many support tickets do we have at each priority?",
+        "Number of tickets per priority",
+        "Give me the ticket count for every priority level",
+        "Priority by priority, how many tickets are there?",
+        "Tally the support tickets by priority",
+        "How are our tickets split across priorities?",
+    ),
+    "average_resolution_days": (
+        "On average, how many days does it take to resolve a ticket?",
+        "Average time to close a support ticket",
+        "How many days do tickets take to close, on average?",
+        "Mean resolution time for tickets, in days",
+        "How long do customers wait for a ticket to be resolved, on average?",
+        "Average number of days between opening and closing a ticket",
+    ),
+    "overdue_invoices": (
+        "How many of our invoices are overdue?",
+        "Count the overdue invoices",
+        "How many invoices are late?",
+        "Number of invoices past their due date",
+        "How many invoices have gone overdue?",
+        "Tally the overdue invoices",
+    ),
+    "overdue_amount": (
+        "What is the total value of overdue invoices?",
+        "How much do overdue invoices come to?",
+        "Sum of the overdue invoice amounts",
+        "How much money is tied up in late invoices?",
+        "Total amount on invoices that are overdue",
+        "What are we owed on overdue invoices?",
+    ),
+    "invoices_by_status": (
+        "How many invoices are there in each status?",
+        "Number of invoices for every status",
+        "Give me the invoice count per status",
+        "Status by status, how many invoices do we have?",
+        "Tally the invoices by status",
+        "Count the invoices in each status",
+    ),
+    "payments_by_method": (
+        "How much have customers paid with each method?",
+        "Total amount paid per payment method",
+        "Give me the payment total for every method",
+        "Method by method, how much was paid?",
+        "What do payments add up to for each method?",
+        "Sum of payments by payment method",
+    ),
+    "biggest_discount": (
+        "Which promotion offered the largest discount?",
+        "What was our biggest discount?",
+        "Which offer had the highest discount percentage?",
+        "Name the promotion with the deepest discount",
+        "Which promotion gave customers the most off?",
+        "Promotion with the largest percentage off",
+    ),
+    # Every best-month wording names its measure (see "best_month" above).
+    "best_month_growth": (
+        "Which month saw the biggest rise in revenue over the month before?",
+        "Month with the largest increase in sales from the previous month",
+        "When did monthly revenue grow the most?",
+        "Which month had the highest month-on-month growth?",
+        "Which month beat the month before it by the most?",
+    ),
+    "best_month_margin": (
+        "Which month had our highest margin?",
+        "Month with the best profit margin",
+        "When were our margins highest, by month?",
+        "Which month earned the best margin on sales?",
+        "Our most profitable month by margin",
+    ),
+    # The contrasts: counting, said so.
+    "customer_with_most_orders": (
+        "Which customer has placed the largest number of orders?",
+        "Who has the most orders with us, by count?",
+        "Which customer ordered the most times?",
+    ),
+    # Summing, said so.
+    "units_by_carrier": (
+        "Which carrier shipped the largest quantity of units?",
+        "Which carrier has the highest total of units shipped?",
+        "By units, which carrier shipped the most?",
+        "Which carrier delivered the most units in total?",
+    ),
+}
+
+
+def wordings(template: "Template") -> tuple[str, ...]:
+    """Every wording of a template, in order. The last is the test wording
+    (build()); MORE_PHRASINGS goes in before it, so adding wordings never
+    changes which one the test split asks."""
+    base = template.questions + EXTRA_PHRASINGS.get(template.name, ())
+    more = MORE_PHRASINGS.get(template.name, ())
+    return base[:-1] + more + base[-1:]
+
+
+# How many years the seed completes each month and quarter in: January to
+# September and Q1 to Q3 in 2025 and 2026, October to December and Q4 in 2025
+# only. Drawn by combination, a name with one year turns up half as often as
+# one with two, and the first 18-table model learned it half as well: asked
+# for November 2025 -- nine training questions, against 25 to 36 for most
+# months -- it wrote September. So build() draws the combinations name by
+# name (by_period_name), and gives each training pair that names a short one
+# one more wording per missing year, inside the same budget.
+def _period_name(value) -> str | None:
+    if not isinstance(value, dict) or "start" not in value:
+        return None
+    if "quarter" in value:
+        return f"Q{value['quarter']}"
+    first = str(value.get("label", "")).split(" ")[0]
+    return first if first in _MONTH else None
+
+
+_YEARS_PER_NAME = Counter(
+    name for name, _year in {(_period_name(v), v["start"][:4]) for v in MONTHS + QUARTERS})
+_MOST_YEARS = max(_YEARS_PER_NAME.values())
+
+
+def period_extras(values: dict) -> int:
+    """How many more wordings a pair with these slot values gets: one per
+    year its month or quarter is missing from, against the best-covered."""
+    names = [n for n in (_period_name(v) for v in values.values()) if n]
+    return max((_MOST_YEARS - _YEARS_PER_NAME[n] for n in names), default=0)
+
+
+# How many period values carry each name: two Januaries, one November, four
+# Q1s (two years, two wordings), two Q4s.
+_VALUES_PER_NAME = Counter(_period_name(v) for v in MONTHS + QUARTERS)
+
+
+def by_period_name(rows: list, template_name: str) -> list:
+    """A template's verified combinations, reordered so the period names come
+    round evenly: each round takes as many combinations of a name as it has
+    values, so with period_extras every month and every quarter gives the
+    same number of pairs per round. Shuffled order alone left it to chance
+    which names the budget reached. The start rotates per template, so the
+    names a budget cuts off are not the same ones everywhere."""
+    buckets: dict[str | None, list] = {}
+    for row in rows:
+        names = [n for n in (_period_name(v) for v in row[0].values()) if n]
+        buckets.setdefault(names[0] if names else None, []).append(row)
+    if set(buckets) == {None}:
+        return rows
+    order = sorted(buckets, key=lambda n: (n is None, str(n)))
+    shift = int(hashlib.sha1(f"{SEED}:{template_name}".encode()).hexdigest()[:4], 16)
+    order = order[shift % len(order):] + order[:shift % len(order)]
+    out: list = []
+    while any(buckets.values()):
+        for name in order:
+            take = buckets[name][:_VALUES_PER_NAME.get(name, 1)]
+            del buckets[name][:len(take)]
+            out.extend(take)
+    return out
+
+
 T = Template
 
 TEMPLATES: list[Template] = [
@@ -1461,6 +1783,43 @@ TEMPLATES += [
        "Bottom {n} products by cost"),
       "SELECT name, unit_cost FROM products ORDER BY unit_cost ASC LIMIT {n}",
       slots=("n",)),
+
+    # ---------------------------------------- count versus sum, side by side --
+    # The summing twin of customer_with_most_orders, and the counting twin of
+    # units_by_carrier (MORE_PHRASINGS explains why they exist).
+    T("top_customer_by_value",
+      ("Which customer has the highest total order value?",
+       "Which customer spent the most with us?",
+       "Our biggest customer by order amount",
+       "Which customer's orders add up to the most money?",
+       "Who is our most valuable customer by sales?",
+       "Which customer brought in the most revenue?",
+       "Name the customer with the largest order total",
+       "Which customer has the highest order value?",
+       "Top customer by money spent",
+       "Which customer gave us the most business, in money?",
+       "Who are we selling the most to, by amount?",
+       "Which customer accounts for the largest sales total?",
+       "Biggest customer by sales"),
+      "SELECT c.name, SUM(o.amount) AS total_amount FROM orders o "
+      "JOIN customers c ON c.customer_id = o.customer_id "
+      "GROUP BY c.name ORDER BY total_amount DESC LIMIT 1"),
+
+    T("top_carrier_by_shipments",
+      ("Which carrier handled the most shipments?",
+       "Which carrier made the most shipments?",
+       "Which carrier do we ship with most often?",
+       "Top carrier by number of shipments",
+       "Which carrier has the highest shipment count?",
+       "Who carried the most shipments for us?",
+       "Name the carrier with the most shipments",
+       "Which carrier shipped the most times?",
+       "By number of shipments, which carrier is busiest?",
+       "Which carrier did we use for the most shipments?",
+       "Our most used carrier",
+       "Carrier with the largest number of shipments"),
+      "SELECT carrier, COUNT(*) AS shipments FROM shipments "
+      "GROUP BY carrier ORDER BY shipments DESC LIMIT 1"),
 ]
 
 
@@ -1548,7 +1907,7 @@ def build(verified: Callable[[str], bool] = lambda sql: True) -> list[Pair]:
             template=template.name, split=split, kind=kind))
 
     for template in TEMPLATES:
-        questions = template.questions + EXTRA_PHRASINGS.get(template.name, ())
+        questions = wordings(template)
         rows = [(values, canonical(_fill(template.sql, values)))
                 for values in combinations(template)]
         rows = [(values, sql) for values, sql in rows if verified(sql)]
@@ -1582,15 +1941,29 @@ def build(verified: Callable[[str], bool] = lambda sql: True) -> list[Pair]:
         # Combinations first, then the same combinations with the next wording,
         # so a shape with five regions still reaches the budget and a shape
         # with forty customers does not exceed it.
+        # Period names drawn evenly (by_period_name); the test combinations
+        # below keep the original order, so the test split does not move.
         options = [(values, sql, trained[(index + turn) % len(trained)])
                    for turn in range(len(trained))
-                   for index, (values, sql) in enumerate(rows)]
+                   for index, (values, sql) in enumerate(
+                       by_period_name(rows, template.name))]
         # A demo question is generated whatever the rotation would have picked.
         options.sort(key=lambda o: normalise(_fill(o[2], o[0])) not in demo)
-        for values, sql, question in options[:TRAIN_BUDGET]:
-            question = _fill(question, values)
-            add(question, sql, template,
-                "dev" if _dev(question, sql) else "train", "trained")
+        # A month or quarter the seed covers in fewer years takes the next
+        # wordings too (period_extras), and they count against the budget.
+        spent = 0
+        for values, sql, wording in options:
+            if spent >= TRAIN_BUDGET:
+                break
+            first = trained.index(wording)
+            extra = min(period_extras(values), len(trained) - 1)
+            for turn in range(1 + extra):
+                if spent >= TRAIN_BUDGET:
+                    break
+                question = _fill(trained[(first + turn) % len(trained)], values)
+                add(question, sql, template,
+                    "dev" if _dev(question, sql) else "train", "trained")
+                spent += 1
         for values, sql in rows[:TEST_COMBOS]:
             add(_fill(tested, values), sql, template, "test", "new phrasing")
 

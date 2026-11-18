@@ -13,6 +13,10 @@ is ml/synth.py's job when it writes the files.
     every gold SQL passes the read validator
     no question mentions churn, a cancellation or Harbor
     the demo's questions are trained, not parked in dev
+    every thin shape, and each count-versus-sum shape, has at least 12 pairs
+    every month and quarter is trained about equally often
+    "the most orders" and "the highest order value" are both trained, and
+        so are "the most shipments" and "the most units"
 """
 
 from __future__ import annotations
@@ -75,8 +79,7 @@ def test_a_test_wording_is_never_trained(built):
     tested = {}
     for template in synth.TEMPLATES:
         if not template.holdout:
-            questions = template.questions + synth.EXTRA_PHRASINGS.get(template.name, ())
-            tested[template.name] = questions[-1]
+            tested[template.name] = synth.wordings(template)[-1]
     for pair in built:
         if pair.split in ("train", "dev"):
             wording = tested[pair.template]
@@ -130,7 +133,57 @@ def test_shapes_are_balanced_within_the_budget():
 
 
 def test_about_1500_training_pairs_and_2000_in_all():
-    """§2.1: stage 2 trains on Spider plus about 1,500 verified pairs."""
+    """§2.1: stage 2 trains on Spider plus about 1,500 verified pairs. The
+    second run's thin-shape wordings and contrast shapes (step 2) took it
+    past 1,650, so the upper bounds moved; the lower ones did not."""
     splits = Counter(r["split"] for r in _committed())
-    assert 1350 <= splits["train"] <= 1650, splits
-    assert 1800 <= sum(splits.values()) <= 2200, splits
+    assert 1350 <= splits["train"] <= 1800, splits
+    assert 1800 <= sum(splits.values()) <= 2400, splits
+
+
+def test_adding_wordings_never_changes_the_test_wording():
+    """MORE_PHRASINGS goes in before the last wording, which only the test
+    split asks: the held-out phrasings stay exactly what they were."""
+    for template in synth.TEMPLATES:
+        base = template.questions + synth.EXTRA_PHRASINGS.get(template.name, ())
+        assert synth.wordings(template)[-1] == base[-1], template.name
+
+
+def test_the_thin_shapes_and_the_contrasts_have_at_least_12_pairs():
+    """Step 2, second run: a shape with no slots gets one pair per wording,
+    and the 6 or 7 the thin shapes had was too few. Every shape given more
+    wordings, and both new contrast shapes, now have at least 12."""
+    widened = set(synth.MORE_PHRASINGS) | {"top_customer_by_value",
+                                           "top_carrier_by_shipments"}
+    per_shape = Counter(r["template"] for r in _committed())
+    short = {name: per_shape[name] for name in widened if per_shape[name] < 12}
+    assert not short, short
+
+
+def test_every_month_and_quarter_is_trained_about_equally():
+    """October to December and Q4 exist in one year of the seed, the rest in
+    two; drawn by combination they were trained half as often, and the first
+    18-table model wrote September for November."""
+    import re  # noqa: PLC0415
+
+    names = list(synth._MONTH) + ["Q1", "Q2", "Q3", "Q4"]  # noqa: SLF001
+    ordinal = {"Q1": "first", "Q2": "second", "Q3": "third", "Q4": "fourth"}
+    counts = Counter()
+    for row in _committed():
+        if row["split"] != "train":
+            continue
+        for name in names:
+            pattern = (rf"\b{name}\b" if name in synth._MONTH  # noqa: SLF001
+                       else rf"\b{name}\b|\b{ordinal[name]} quarter\b")
+            if re.search(pattern, row["question"]):
+                counts[name] += 1
+    months = [counts[m] for m in synth._MONTH]  # noqa: SLF001
+    quarters = [counts[q] for q in ("Q1", "Q2", "Q3", "Q4")]
+    assert min(months) >= 0.6 * max(months), counts
+    assert min(quarters) >= 0.6 * max(quarters), counts
+
+
+def test_counting_and_summing_shapes_are_trained_side_by_side():
+    trained = {r["template"] for r in _committed() if r["split"] == "train"}
+    assert {"customer_with_most_orders", "top_customer_by_value",
+            "top_carrier_by_shipments", "units_by_carrier"} <= trained
