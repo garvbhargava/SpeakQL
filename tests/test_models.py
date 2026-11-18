@@ -22,8 +22,9 @@ import pytest
 
 from core.router import Route, route
 from core.schema_retriever import (
-    Column, EmbeddingRetriever, LexicalRetriever, complete_join_paths,
-    context_for, table_document, to_compact_schema, to_schema_text,
+    MAX_SENT, MIN_SENT, Column, EmbeddingRetriever, LexicalRetriever,
+    complete_join_paths, context_for, table_document, to_compact_schema,
+    to_schema_text,
 )
 from core.sql_generator import Candidate, CodeT5Generator, Generator, model_input
 from core.validator import Permitted
@@ -171,6 +172,68 @@ def test_an_unrelated_table_falls_below_the_cutoff():
 
     dropped = [s for s in results if not s.above_cutoff]
     assert [s.table for s in dropped] == ["public.shipments"]
+
+
+def test_the_top_three_are_sent_however_far_below_the_best():
+    """The margin prunes only after the third table (MIN_SENT). Training
+    shows CodeT5 three to eleven tables; one confident match used to send it
+    a single table, a size it never saw, and it wrote "the most units" as
+    ORDER BY COUNT(*)."""
+    retriever = _retriever({"shipments": 0.99, "orders": 0.10,
+                            "customers": 0.05, "regions": 0.01})
+    results = retriever.search("which carrier shipped the most units", COLUMNS, k=4)
+
+    sent = [s.table for s in results if s.above_cutoff]
+    assert sent == ["public.shipments", "public.orders", "public.customers"]
+    assert MIN_SENT == 3
+
+
+def test_a_schema_smaller_than_three_tables_sends_what_there_is():
+    two = [c for c in COLUMNS if c.table_name in ("regions", "customers")]
+    results = _retriever({"regions": 0.9, "customers": 0.1}).search("regions", two)
+    assert sorted(s.table for s in results if s.above_cutoff) == [
+        "public.customers", "public.regions"]
+
+
+def _hub() -> list[Column]:
+    """hub <- b1 <- l1, hub <- b2 <- l2, ... : every leaf reaches the hub
+    through a bridge table of its own."""
+    columns = [Column("public", "hub", "id", "integer", None, True)]
+    for i in range(1, 8):
+        columns += [
+            Column("public", f"b{i}", "id", "integer", None, True),
+            Column("public", f"b{i}", "hub_id", "integer", None, True, "public.hub.id"),
+            Column("public", f"l{i}", "id", "integer", None, True),
+            Column("public", f"l{i}", "b_id", "integer", None, True, f"public.b{i}.id"),
+        ]
+    return columns
+
+
+def test_never_more_than_eleven_tables_are_sent():
+    """MAX_SENT: DEFAULT_K retrieved plus three bridges, the most training
+    shows. A bridge that would pass it is not added, and a ranking that is
+    already past it is cut to it, best first."""
+    from core.schema_retriever import Scored  # noqa: PLC0415
+
+    columns = _hub()
+    by_table: dict[str, list[Column]] = {}
+    for column in columns:
+        by_table.setdefault(column.qualified_table, []).append(column)
+
+    # The hub and seven leaves retrieved: seven bridges wanted.
+    retrieved = [Scored("public.hub", 0.9, by_table["public.hub"])] + [
+        Scored(f"public.l{i}", 0.8, by_table[f"public.l{i}"]) for i in range(1, 8)]
+    for bridges in (3, 10):                # the default limit, and a generous one
+        sent = [s for s in complete_join_paths(retrieved, columns, limit=bridges)
+                if s.above_cutoff]
+        assert len(sent) == MAX_SENT == 11
+        assert [s.table for s in sent][:8] == [s.table for s in retrieved]
+
+    # A ranking of fifteen, all above the cutoff, is cut to the best eleven.
+    names = sorted(by_table)
+    many = [Scored(name, 0.9 - n / 100, by_table[name]) for n, name in enumerate(names)]
+    sent = [s.table for s in complete_join_paths(many, columns) if s.above_cutoff]
+    assert sent == names[:11]
 
 
 def test_the_index_is_built_once_per_schema():

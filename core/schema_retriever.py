@@ -28,6 +28,18 @@ log = logging.getLogger("speakql.retriever")
 DEFAULT_K = 8
 CUTOFF = 0.15   # below this a table is not sent to the generator at all
 
+# How many tables CodeT5 is shown. The top MIN_SENT of Model A's ranking are
+# always sent, whatever their scores; MARGIN prunes only the tables after
+# them; and the join paths never take the total past MAX_SENT (DEFAULT_K
+# retrieved plus three bridges). ml/serialize.py builds every training schema
+# with these same functions, so the model is trained on what it is served.
+# The spec fixes neither number; these are ours. Before them the margin alone
+# decided, and on the 18-table warehouse it sent one or two tables for about
+# a third of the held-out questions -- a schema size training never showed
+# the model, which then wrote "the most units" as ORDER BY COUNT(*).
+MIN_SENT = 3
+MAX_SENT = 11
+
 
 @dataclass(frozen=True)
 class Column:
@@ -195,9 +207,9 @@ class EmbeddingRetriever(Retriever):
 
     name = "minilm-faiss"
 
-    # Everything more than this far below the best match is not sent to the
-    # generator. On a six-table warehouse nothing is pruned; on a registered
-    # database with two hundred tables, almost everything is.
+    # After the top MIN_SENT, everything more than this far below the best
+    # match is not sent to the generator. On a registered database with two
+    # hundred tables almost everything past the first few is pruned.
     MARGIN = 0.22
 
     def __init__(self, checkpoint: str | None = None,
@@ -301,10 +313,12 @@ class EmbeddingRetriever(Retriever):
 
         best = ranked[0][1]
         out: list[Scored] = []
-        for table, similarity in ranked:
+        for place, (table, similarity) in enumerate(ranked):
             # Cosine is -1..1; the interface and the cutoff are 0..1.
             score = round(max(0.0, (similarity + 1) / 2), 3)
-            if similarity < best - self.MARGIN:
+            if place < MIN_SENT:
+                score = max(score, CUTOFF)               # always sent
+            elif similarity < best - self.MARGIN:
                 score = 0.0                              # below CUTOFF: not sent
             out.append(Scored(table, score, by_table[table]))
         return out
@@ -354,10 +368,15 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
     generator handed those two tables and nothing else invents a join key --
     `orders.region_id`, which does not exist. Every model did it; the fix is
     not a better model, it is giving it the path.
+
+    Never more than MAX_SENT tables in all: a bridge that would pass it is
+    not added, and a ranking that already passes it is cut to it.
     """
     chosen = [s for s in scored if s.above_cutoff]
     if len(chosen) < 2:
         return scored
+    if len(chosen) > MAX_SENT:
+        return _capped(scored)
 
     graph = _fk_graph(columns)
     by_table: dict[str, list[Column]] = {}
@@ -370,7 +389,7 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
 
     for other in (s.table for s in chosen[1:]):
         for step in _path(graph, anchor, other):
-            if step in present or len(added) >= limit:
+            if step in present or len(added) >= limit or len(present) >= MAX_SENT:
                 continue
             if step not in by_table:
                 continue
@@ -378,6 +397,20 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
             added.append(Scored(step, CUTOFF, by_table[step], bridge=True))
 
     return scored + added
+
+
+def _capped(scored: list[Scored]) -> list[Scored]:
+    """The first MAX_SENT tables above the cutoff, in rank order; the rest
+    stay in the list, below it, so they are not sent."""
+    out: list[Scored] = []
+    sent = 0
+    for item in scored:
+        if item.above_cutoff:
+            sent += 1
+            if sent > MAX_SENT:
+                item = Scored(item.table, 0.0, item.columns, item.bridge)
+        out.append(item)
+    return out
 
 
 # ------------------------------------------------------------ formatting ----
