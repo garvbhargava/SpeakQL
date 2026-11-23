@@ -404,7 +404,14 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     # -- 6/7/8. generate, validate, route -----------------------------------
     yield _stage(6)
     tables, public_columns, public_only = permitted_tables(session, granted)
-    permitted = Permitted(tables, public_columns, public_only)
+    # §6.1: every column a statement names must be one the registry holds for
+    # a table this person may read. A viewer's tables are given all their
+    # columns here; which of them are public is the validator's next check.
+    registry = frozenset(
+        f"{c.schema_name}.{c.table_name}.{c.column_name}".lower()
+        for c in _registry_columns(session, granted.connection.id)
+        if f"{c.schema_name}.{c.table_name}".lower() in tables)
+    permitted = Permitted(tables, public_columns, public_only, registry)
 
     # Model B first when it is loaded, Gemma behind it. Without a
     # checkpoint, Gemma is the only arm (§5.4).

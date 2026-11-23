@@ -739,9 +739,10 @@ def _last_log_row(asker):
             .order_by(QueryLog.id.desc())).first()
 
 
-# SQLite refuses a column it does not have, after the validator -- which is
-# not given the registry's columns on this path -- has passed the statement.
-REFUSED_BY_THE_DATABASE = "SELECT no_such_column FROM orders"
+# Valid PostgreSQL that passes every validator check, columns included, and
+# that SQLite still refuses: it has no date_trunc. The live cases were a
+# GROUP BY the database would not accept and a column of the wrong table.
+REFUSED_BY_THE_DATABASE = "SELECT date_trunc('month', order_id) AS m FROM orders"
 
 
 def test_a_statement_the_database_refuses_goes_to_gemma_once(client, asker, gemma, caplog):
@@ -756,8 +757,8 @@ def test_a_statement_the_database_refuses_goes_to_gemma_once(client, asker, gemm
     assert answer["seal"]["confidence"] is None
     assert scripted.sql_calls == 1
     # The database's words are in the server log and nowhere in the response.
-    assert "no such column" in caplog.text
-    assert "no such column" not in response.text and "no_such_column" not in response.text
+    assert "no such function" in caplog.text
+    assert "no such function" not in response.text and "date_trunc" not in response.text
     row = _last_log_row(asker)
     assert (row.outcome, row.route, row.generator) == ("answered", "fallback", "gemma3:4b")
     assert row.generated_sql == "SELECT SUM(amount) AS total FROM orders"
@@ -765,13 +766,13 @@ def test_a_statement_the_database_refuses_goes_to_gemma_once(client, asker, gemm
 
 
 def test_when_gemmas_statement_fails_too_the_failure_is_stated(client, asker, gemma):
-    scripted = gemma("SELECT also_missing FROM orders")
+    scripted = gemma("SELECT date_trunc('year', order_id) AS y FROM orders")
     response = _ask(client, asker, "total amount of orders", REFUSED_BY_THE_DATABASE)
     answer = outcome(response)
     assert answer["event"] == "error"
     assert answer["code"] == "execution_failed"
     assert scripted.sql_calls == 1, "one escalation, never a second"
-    assert "also_missing" not in response.text and "no such column" not in response.text
+    assert "date_trunc" not in response.text and "no such function" not in response.text
     assert _last_log_row(asker).outcome == "failed"
 
 
@@ -789,6 +790,29 @@ def test_without_gemma_a_refused_statement_is_a_stated_failure(client, asker):
     assert answer["event"] == "error"
     assert answer["code"] == "execution_failed"
     assert answer["retryable"] is True
+
+
+# ============================ the column check runs in the API (§6.1) ======
+
+def test_a_column_the_registry_does_not_hold_is_blocked_before_the_database(client, asker):
+    response = _ask(client, asker, "total amount of orders", "SELECT no_such_column FROM orders")
+    answer = outcome(response)
+    assert answer["event"] == "blocked"
+    assert answer["layer"] == 2
+    assert answer["rule"] == "the statement names a column that is not in this organisation"
+    assert "no_such_column" not in response.text, "the rule never names the column"
+    row = _last_log_row(asker)
+    assert (row.outcome, row.reject_layer) == ("blocked", 2)
+    assert "no_such_column" in row.refused_by, "the reason is kept in query_log"
+
+
+def test_a_column_refusal_goes_to_gemma_like_any_failed_validation(client, asker, gemma):
+    scripted = gemma("SELECT SUM(amount) AS total FROM orders")
+    answer = outcome(_ask(client, asker, "total amount of orders",
+                          "SELECT no_such_column FROM orders"))
+    assert answer["event"] == "answer" and answer["headline"] == "220"
+    assert answer["seal"]["escalated"] is True
+    assert scripted.sql_calls == 1
 
 
 # ================================ nothing relevant (§4.1 step 4, §4.4) ======
