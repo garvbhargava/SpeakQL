@@ -1,0 +1,335 @@
+/* ===================================================================
+   THE THEME.  Frontend Specification §3, styled with Tailwind CSS
+   (v6.1 change list A8).
+
+   This file is the only place in the application where a colour, a type
+   size, a radius or a shadow is written down. Tailwind's own palette,
+   type scale, radii and shadows are switched off below, so a screen can
+   only reach for one of these tokens: `bg-paper`, `text-ink2`,
+   `rounded-r`, `text-note`. A class like `bg-red-500` does not exist.
+
+   Spacing is a 1px unit, so `px-13` is 13px, exactly as the mockup
+   measures it, and every spacing value is still a multiple of one token.
+
+   Dark is the default ground. `[data-theme="light"]` re-values the same
+   names for the porcelain console, and no component knows which ground it
+   is standing on.
+
+   Checked by `npm run audit:colour`, which fails on any colour literal
+   outside this file and on any Tailwind arbitrary colour (`bg-[#...]`).
+   =================================================================== */
+
+@import "tailwindcss";
+
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --leading-*: initial;
+  --tracking-*: initial;
+  --animate-*: initial;
+
+  --spacing: 1px;
+
+  /* --- surfaces: ground, the surface things sit on, the recessed one ---
+     On a dark ground the recessed surface is the LIGHTEST of the three,
+     because depth here reads as lift rather than as shadow. */
+  --color-paper: #0a0e10;
+  --color-panel: #111719;
+  --color-sunk: #161d20;
+
+  /* --- ink: primary, secondary, muted --- */
+  --color-ink: #e9efee;
+  --color-ink2: #9facaa;
+  --color-ink3: #687674;
+
+  --color-rule: #212a2d;
+  --color-rule2: #2c383b;
+
+  /* --- meaning. never decorative. ---
+     A person should be able to tell a verified number from a proposed one
+     from a refusal without reading a word. */
+  --color-verified: #3fd68b; /* real, accepted data */
+  --color-pending: #a78bfa; /* a VALUE proposed but not yet accepted */
+  --color-awaiting: #e3a55c; /* a PERSON who has not acted yet */
+  --color-blocked: #ff6e6e; /* the validator refused it */
+  --color-clarify: #5ca8f2; /* the system is asking back */
+  --color-refusal: #7c8886; /* the data cannot answer it — deliberately colourless */
+  --color-caution: #e3a55c; /* low confidence, or an answer short of data */
+  --color-working: #4a9eff; /* a step in progress */
+
+  /* chart series only */
+  --color-s1: #57a9ff;
+  --color-s2: #ff9a5c;
+  --color-s3: #42d9a0;
+
+  /* --- derived: the values that must know which way the ground faces --- */
+  --color-solid: #e9efee; /* an ink-filled surface: primary button, filled chip */
+  --color-on-solid: #0a0e10; /* and the text that sits on that fill */
+  --color-ring: rgba(233, 239, 238, 0.09); /* focus halo */
+  --color-focus-edge: #4a9eff; /* ink is much too loud as a focus border here */
+  --color-glow: rgba(74, 158, 255, 0.2); /* the halo on whatever is working */
+  --color-sweep: rgba(87, 169, 255, 0.16); /* the light that crosses a working bar */
+
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.44), 0 10px 30px rgba(0, 0, 0, 0.38);
+  --shadow-lift-up: 0 -12px 26px -20px rgba(0, 0, 0, 0.9); /* the composer, lifting off the feed */
+  --shadow-ring: 0 0 0 3px var(--color-ring);
+
+  /* --- type (§3.3) --- */
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica,
+    Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-tag: 9px; /* a probe's label */
+  --text-eyebrow: 9.5px; /* eyebrows, table heads, bar captions */
+  --text-meta: 10px; /* a step number, a sub-line in the navigator */
+  --text-seal: 10.5px; /* the seal band, the mode switch */
+  --text-chip: 11px; /* chips, figures, bar values */
+  --text-code: 11.5px; /* inline column names */
+  --text-note: 12.5px; /* hints, strips, table cells */
+  --text-small: 13px;
+  --text-body: 13.5px;
+  --text-base: 14px;
+  --text-lead: 15px; /* the question as asked */
+  --text-digit: 21px; /* one box of the sign-in code */
+  --text-title: 22px;
+  --text-headline: 34px; /* the number */
+
+  --leading-none: 1;
+  --leading-headline: 1.1;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-loose: 1.6;
+  --leading-prose: 1.62;
+
+  --tracking-headline: -0.02em;
+  --tracking-title: -0.018em;
+  --tracking-tight: -0.01em;
+  --tracking-figures: 0.03em;
+  --tracking-chip: 0.04em;
+  --tracking-caps: 0.08em;
+  --tracking-eyebrow: 0.09em;
+
+  /* --- layout (§3.4) --- */
+  --radius-r: 3px; /* the one radius */
+  --radius-hair: 2px; /* avatars, kbd, the brand mark */
+  --radius-pill: 9999px;
+
+  --breakpoint-work: 1100px; /* below this the working card stacks */
+
+  /* --- motion --- */
+  --animate-fade: fade 0.3s ease-out;
+  --animate-card-in: card-in 0.32s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+  --animate-rise: rise 0.34s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+  --animate-step-pulse: step-pulse 0.95s ease-in-out infinite;
+  --animate-spin-ring: spin-ring 0.72s linear infinite;
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes card-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(9px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes step-pulse {
+    0%,
+    100% {
+      opacity: 0.3;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @keyframes spin-ring {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+/* Layout sizes the shell needs as plain variables, and the status washes,
+   whose strength depends on the ground: a tint that reads on dark washes out
+   on porcelain. */
+@layer base {
+  :root {
+    --nav-w: 246px;
+    --bar-h: 52px;
+    --tint: 15%; /* status wash against a surface */
+    --tint2: 26%; /* the heavier wash */
+    --tint-edge: 54%; /* how much a status colour claims of a border */
+    color-scheme: dark;
+  }
+
+  /* The porcelain console, kept in full as the secondary theme. Same names,
+     same meanings, re-valued for a light ground. */
+  [data-theme="light"] {
+    --color-paper: #edeeec;
+    --color-panel: #ffffff;
+    --color-sunk: #f5f6f4;
+    --color-ink: #14181a;
+    --color-ink2: #4c5254;
+    --color-ink3: #7f8683;
+    --color-rule: #dee1de;
+    --color-rule2: #c7cbc7;
+
+    --color-verified: #0e6b4e;
+    --color-pending: #6242be;
+    --color-awaiting: #8f5400;
+    --color-blocked: #af241c;
+    --color-clarify: #1c5c9e;
+    --color-refusal: #5a615e;
+    --color-caution: #8f5400;
+    --color-working: #1c5c9e;
+
+    --color-s1: #2a78d6;
+    --color-s2: #eb6834;
+    --color-s3: #1baf7a;
+
+    --color-solid: #14181a;
+    --color-on-solid: #ffffff;
+    --color-ring: rgba(20, 24, 26, 0.06);
+    --color-focus-edge: #14181a;
+    --color-glow: rgba(28, 92, 158, 0.13);
+    --color-sweep: rgba(42, 120, 214, 0.13);
+
+    --shadow-lift: 0 1px 2px rgba(20, 24, 26, 0.06), 0 10px 30px rgba(20, 24, 26, 0.1);
+    --shadow-lift-up: 0 -12px 26px -20px rgba(20, 24, 26, 0.28);
+
+    --tint: 7%;
+    --tint2: 16%;
+    --tint-edge: 34%;
+    color-scheme: light;
+  }
+
+  /* Ground rules (formerly styles/base.css). Every value names a token. */
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-normal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-working) 34%, transparent);
+  }
+
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-rule2);
+    border-radius: 8px;
+    border: 3px solid var(--color-paper);
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-ink3);
+    border: 3px solid var(--color-paper);
+    background-clip: padding-box;
+  }
+
+  /* Focus is never removed, only replaced. §20: every control reachable by
+     keyboard, and visibly so. */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: none;
+    border-color: var(--color-focus-edge);
+    box-shadow: var(--shadow-ring);
+  }
+
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  a {
+    color: var(--color-ink);
+    text-decoration-color: var(--color-rule2);
+    text-underline-offset: 2px;
+  }
+
+  code {
+    font-family: var(--font-mono);
+  }
+
+  /* §20.3: honour the setting. The motion is there to make a change legible;
+     a person who has asked for less of it gets the change without the travel. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* The brand mark's frame: the one border that is neither 1px nor 2px. */
+@utility border-mark {
+  border-width: 1.5px;
+}
+
+/* --- status washes, as utilities, so the strength follows the ground ---
+   `bg-tint-verified` is a light wash of a status colour; `border-tint-*` the
+   edge it claims; `bg-seal-*` and `bg-wash-*` the same wash laid over the
+   sunk and panel surfaces. Each takes only a colour token. */
+@utility bg-tint-* {
+  background-color: color-mix(in srgb, --value(--color-*) var(--tint), transparent);
+}
+@utility bg-tint2-* {
+  background-color: color-mix(in srgb, --value(--color-*) var(--tint2), transparent);
+}
+@utility border-tint-* {
+  border-color: color-mix(in srgb, --value(--color-*) var(--tint-edge), transparent);
+}
+@utility bg-seal-* {
+  background-color: color-mix(in srgb, --value(--color-*) var(--tint), var(--color-sunk));
+}
+@utility bg-wash-* {
+  background-color: color-mix(in srgb, --value(--color-*) var(--tint), var(--color-panel));
+}
