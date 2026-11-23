@@ -229,6 +229,8 @@ def permitted_tables(
 
     Returns (tables, public_columns, public_only). A viewer gets public_only,
     which makes `SELECT *` a refusal and every named column checked.
+    `public_columns` is `schema.table.column`: a column is public in one
+    table, so a public `categories.name` says nothing about `products.name`.
     """
     rows = session.execute(
         select(
@@ -250,6 +252,6 @@ def permitted_tables(
             continue
         tables.add(qualified)
         if is_public:
-            public_columns.add(column_name.lower())
+            public_columns.add(f"{qualified}.{column_name.lower()}")
 
     return frozenset(tables), frozenset(public_columns), granted.is_viewer

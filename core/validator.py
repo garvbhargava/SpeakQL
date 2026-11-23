@@ -26,6 +26,7 @@ from enum import Enum
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 DIALECT = "postgres"
 
@@ -106,7 +107,8 @@ class Permitted:
 
     `tables` is fully qualified, lowercased `schema.table`.
     `public_only` is True for a viewer grant: they may read only the columns
-    marked is_public in the schema registry.
+    marked is_public in the schema registry, given in `public_columns` as
+    lowercased `schema.table.column`. Checking them needs `columns`.
     `columns` is every registry column of those tables, as lowercased
     `schema.table.column`. When it is given, every column the statement
     names must be one of them (§6.1); None leaves columns unchecked.
@@ -240,8 +242,9 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
     # CTEs, subqueries and stars -- against the registry. A column no table
     # holds is refused here instead of failing in the database, and it gets
     # the same wording as an unknown table, for the same reason.
+    resolved: exp.Expression | None = None
     if permitted.columns is not None:
-        missing = _unresolved_column(tree, permitted.columns)
+        resolved, missing = _resolve_columns(tree, permitted.columns)
         if missing:
             return Verdict(
                 False, Refusal.UNKNOWN_COLUMN, missing, tuple(sorted(referenced)),
@@ -250,22 +253,25 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
 
     # --- viewer: public columns only ---------------------------------------
     if permitted.public_only:
-        star = any(isinstance(n, exp.Star) for n in tree.find_all(exp.Star))
-        if star:
+        # COUNT(*) counts rows and reads no column, so it is allowed; any
+        # other star -- SELECT *, p.* -- must name its columns instead.
+        if any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)):
             return Verdict(
                 False, Refusal.FORBIDDEN_COLUMN,
                 "SELECT * is not available on a viewer grant; name the columns",
                 tuple(sorted(referenced)), statement_kind=kind,
             )
-        for col in tree.find_all(exp.Column):
-            name = (col.name or "").lower()
-            if not name:
-                continue
-            if name not in permitted.public_columns:
-                return Verdict(
-                    False, Refusal.FORBIDDEN_COLUMN, name, tuple(sorted(referenced)),
-                    statement_kind=kind,
-                )
+        # Each column is checked against the table it actually comes from:
+        # public is a property of `table.column`, not of a name. Without the
+        # registry the source cannot be known, so the answer is no.
+        private = ("the registry's columns were not given, so the source of "
+                   "each column cannot be checked" if resolved is None
+                   else _private_column(resolved, permitted.public_columns))
+        if private:
+            return Verdict(
+                False, Refusal.FORBIDDEN_COLUMN, private, tuple(sorted(referenced)),
+                statement_kind=kind,
+            )
 
     # --- shape -------------------------------------------------------------
     depth = _max_depth(tree)
@@ -291,21 +297,56 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
     )
 
 
-def _unresolved_column(tree: exp.Expression, columns: frozenset[str]) -> str:
-    """Why a column could not be resolved against the registry, or "" when
-    every column resolves. Anything that cannot be checked counts as
-    unresolved: this fails closed."""
+def _resolve_columns(tree: exp.Expression,
+                     columns: frozenset[str]) -> tuple[exp.Expression | None, str]:
+    """The statement with every column tied to the table it comes from, and
+    "" -- or None and why a column could not be resolved against the
+    registry. Anything that cannot be checked counts as unresolved: this
+    fails closed."""
     schema: dict[str, dict[str, dict[str, str]]] = {}
     for qualified in columns:
         schema_name, table, column = qualified.split(".", 2)
         schema.setdefault(schema_name, {}).setdefault(table, {})[column] = "TEXT"
     try:
-        qualify(tree.copy(), schema=schema, dialect=DIALECT,
-                validate_qualify_columns=True, quote_identifiers=False,
-                identify=False, infer_schema=False)
+        resolved = qualify(tree.copy(), schema=schema, dialect=DIALECT,
+                           validate_qualify_columns=True, quote_identifiers=False,
+                           identify=False, infer_schema=False)
     except Exception as exc:  # noqa: BLE001 - sqlglot raises several types
-        return str(exc).splitlines()[0][:200] or type(exc).__name__
+        return None, str(exc).splitlines()[0][:200] or type(exc).__name__
+    return resolved, ""
+
+
+def _private_column(resolved: exp.Expression, public: frozenset[str]) -> str:
+    """The first column read from a real table where it is not public, as
+    `schema.table.column`, or "". A column read from a CTE or a subquery is
+    checked where that CTE or subquery reads it, in its own scope."""
+    for scope in traverse_scope(resolved):
+        own_aliases = {select.alias_or_name.lower()
+                       for select in getattr(scope.expression, "selects", [])}
+        for column in scope.columns:
+            name = (column.name or "").lower()
+            if not column.table:
+                if name in own_aliases:
+                    continue        # ORDER BY an output name of this SELECT
+                return name or "an unnamed column"
+            source = _source_of(scope, column.table)
+            if isinstance(source, exp.Table):
+                qualified = f"{_qualified(source)}.{name}"
+                if qualified not in public:
+                    return qualified
+            elif source is None:
+                return f"{column.table}.{name}"
     return ""
+
+
+def _source_of(scope, alias: str):
+    """What an alias names, looking outward: a correlated subquery reads the
+    tables of the query around it."""
+    while scope is not None:
+        if alias in scope.sources:
+            return scope.sources[alias]
+        scope = scope.parent
+    return None
 
 
 _KIND_NAMES = {

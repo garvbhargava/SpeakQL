@@ -23,13 +23,22 @@ PERMITTED = Permitted(
         "public.orders", "public.customers", "public.regions",
         "public.products", "public.order_items", "public.shipments",
     }),
-    public_columns=frozenset({"region_name", "order_date", "amount"}),
+    public_columns=frozenset({"public.regions.region_name", "public.orders.order_date",
+                              "public.orders.amount"}),
+)
+
+# The registry's columns for the tables above, as the caller passes them.
+COLUMNS = frozenset(
+    f"{table}.{column}"
+    for table in PERMITTED.tables
+    for column in TABLES[table.split(".", 1)[1]]
 )
 
 VIEWER = Permitted(
     tables=PERMITTED.tables,
     public_columns=PERMITTED.public_columns,
     public_only=True,
+    columns=COLUMNS,
 )
 
 
@@ -169,12 +178,6 @@ def test_viewer_refused_a_non_public_column():
 
 # ====================================== every column exists (§6.1) ======
 
-# The registry's columns for the tables above, as the caller passes them.
-COLUMNS = frozenset(
-    f"{table}.{column}"
-    for table in PERMITTED.tables
-    for column in TABLES[table.split(".", 1)[1]]
-)
 CHECKED = Permitted(tables=PERMITTED.tables, public_columns=PERMITTED.public_columns,
                     columns=COLUMNS)
 
@@ -232,7 +235,8 @@ _READABLE = ("products", "categories", "regions")
 _PRIVATE = {("products", "unit_cost"), ("products", "name")}
 SHAPED_VIEWER = Permitted(
     tables=frozenset(f"public.{t}" for t in _READABLE),
-    public_columns=frozenset(c for t in _READABLE for c in TABLES[t] if (t, c) not in _PRIVATE),
+    public_columns=frozenset(f"public.{t}.{c}" for t in _READABLE for c in TABLES[t]
+                             if (t, c) not in _PRIVATE),
     public_only=True,
     columns=frozenset(f"public.{t}.{c}" for t in _READABLE for c in TABLES[t]),
 )
@@ -260,24 +264,40 @@ def test_a_viewer_cannot_reach_a_private_column_through_any_shape(sql):
     assert not validate(sql, SHAPED_VIEWER).allowed
 
 
-def test_a_viewer_reads_the_public_columns():
-    assert validate("SELECT sku, category_id FROM products", SHAPED_VIEWER).allowed
+@pytest.mark.parametrize("sql", [
+    "SELECT sku, category_id FROM products",
+    "SELECT COUNT(*) FROM products",                                # counts rows, reads no column
+    "SELECT c.name, COUNT(*) FROM products p JOIN categories c "
+    "ON c.category_id = p.category_id GROUP BY c.name",             # categories.name is public
+    "SELECT p.sku FROM products p WHERE EXISTS "
+    "(SELECT 1 FROM categories c WHERE c.category_id = p.category_id)",   # correlated
+    "WITH s AS (SELECT sku, category_id FROM products) SELECT sku FROM s",
+    "SELECT sku AS unit_cost FROM products ORDER BY unit_cost",     # the output name, not the column
+], ids=lambda s: s[:44])
+def test_a_viewer_reads_the_public_columns(sql):
+    verdict = validate(sql, SHAPED_VIEWER)
+    assert verdict.allowed, verdict.reason
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "found 24 Nov 2026, not fixed: public columns are kept as bare names, so "
-    "categories.name being public lets products.name through. Not reachable "
-    "today (no private column in a readable table); fix awaits approval"))
 @pytest.mark.parametrize("sql", ["SELECT name FROM products", "SELECT p.name FROM products p"])
 def test_a_private_column_named_like_a_public_one_is_refused(sql):
-    assert not validate(sql, SHAPED_VIEWER).allowed
+    """Found 24 Nov 2026: public columns were kept as bare names, so a public
+    categories.name let products.name through. Public is per table now."""
+    verdict = validate(sql, SHAPED_VIEWER)
+    assert not verdict.allowed
+    assert verdict.detail == "public.products.name"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "found 24 Nov 2026, not fixed: the star check also matches COUNT(*), so a "
-    "viewer cannot count rows. A false refusal, not a leak; fix awaits approval"))
-def test_a_viewer_may_count_rows():
-    assert validate("SELECT COUNT(*) FROM products", SHAPED_VIEWER).allowed
+def test_a_count_still_cannot_filter_on_a_private_column():
+    assert not validate("SELECT COUNT(*) FROM products WHERE unit_cost > 5", SHAPED_VIEWER).allowed
+
+
+def test_without_the_registry_a_viewer_is_refused():
+    """The source of a column cannot be known without the registry, and a
+    viewer check that cannot be made is a refusal, not a pass."""
+    blind = Permitted(SHAPED_VIEWER.tables, SHAPED_VIEWER.public_columns, public_only=True)
+    verdict = validate("SELECT sku FROM products", blind)
+    assert not verdict.allowed and verdict.refusal is Refusal.FORBIDDEN_COLUMN
 
 
 # ============================================================== shape ======
