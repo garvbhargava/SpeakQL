@@ -1,4 +1,4 @@
-"""The recall table for Model A (Backend Plan §23, week 2).
+"""The recall table for Model A (§12.2).
 
 Three retrievers, the same questions, the same metric:
 
@@ -7,17 +7,26 @@ Three retrievers, the same questions, the same metric:
     MiniLM off-the-shelf all-MiniLM-L6-v2 as published
     MiniLM fine-tuned    the same model after ml/retriever_train.py
 
-The metric is **strict recall@k: every gold table inside the top k**, not
-"at least one". The generator is handed the top k and nothing else, so a
-query needing three tables of which two were retrieved is a query that cannot
-be written. Counting that as two-thirds right would flatter the number.
+Two metrics, both reported, never mixed up:
+
+    recall@k          §12.2's definition: the share of the tables the gold
+                      queries need that are in the top k, over all of them.
+    strict_recall@k   every gold table of a question inside the top k. The
+                      generator is handed the top k and nothing else, so a
+                      query needing three tables of which two were retrieved
+                      cannot be written; this is the stricter, honest view.
 
 Two sets, because they answer different questions:
 
     Spider dev    20 databases never seen in training -- does it generalise
                   to a schema it has never read?
-    warehouse     the synthetic test pairs -- does it work on the six tables
-                  the demo actually asks about?
+    warehouse     the synthetic held-out test split -- does it work on the 18
+                  tables the demo actually asks about? Each warehouse table is
+                  described exactly as the API describes it at serving time
+                  (ml/warehouse.py), every column with its description.
+
+These are measured on synthetic held-out shapes; the hand-written test set of
+§14.1 is step 8's.
 
     python -m ml.retriever_eval
 """
@@ -29,9 +38,9 @@ import time
 
 from ml.paths import RESULTS, RETRIEVER, SPIDER, SYNTH, read_jsonl
 from core.schema_retriever import table_document
-from ml.warehouse import warehouse_schema
+from ml.warehouse import registry_columns, table_documents
 
-KS = (1, 3, 5)
+KS = (1, 3, 5, 10)
 
 
 def _spider_cases(limit: int | None = None) -> list[dict]:
@@ -49,18 +58,26 @@ def _spider_cases(limit: int | None = None) -> list[dict]:
 
 
 def _warehouse_cases() -> list[dict]:
-    tables, foreign_keys = warehouse_schema()
+    """The held-out test split, over the registry's own columns and text."""
+    columns = registry_columns()
+    documents = table_documents(columns)
+    tables: dict[str, list[str]] = {}
+    for column in columns:
+        tables.setdefault(column.table_name, []).append(column.column_name)
     return [
         {"question": row["question"],
          "gold": [t for t in row["tables"] if t in tables],
-         "tables": tables, "foreign_keys": foreign_keys}
+         "tables": tables, "columns": columns, "documents": documents}
         for row in read_jsonl(SYNTH / "test.jsonl")
         if [t for t in row["tables"] if t in tables]
     ]
 
 
 def _columns(case: dict):
-    """The case's schema as the registry would hold it, foreign keys and all."""
+    """The case's schema as the registry holds it, foreign keys and all: the
+    registry's own rows for the warehouse, Spider's tables.json otherwise."""
+    if "columns" in case:
+        return case["columns"]
     from ml.serialize import columns_for  # noqa: PLC0415
 
     return columns_for(case["tables"], case.get("foreign_keys", []))
@@ -89,7 +106,8 @@ def _embedding_ranking(model, cases: list[dict]) -> list[list[str]]:
         key = tuple(sorted(case["tables"]))
         if key not in cache:
             names = sorted(case["tables"])
-            documents = [table_document(n, case["tables"][n]) for n in names]
+            documents = [case["documents"][n] if "documents" in case
+                         else table_document(n, case["tables"][n]) for n in names]
             cache[key] = (names, model.encode(documents, convert_to_tensor=True,
                                               normalize_embeddings=True,
                                               show_progress_bar=False))
@@ -118,14 +136,20 @@ def _completed(ranking: list[str], case: dict, k: int) -> set[str]:
 
 def recall_at_k(rankings: list[list[str]], cases: list[dict], *,
                 join_paths: bool = False) -> dict[str, float]:
-    out: dict[str, float] = {}
+    """recall@k (§12.2: share of all needed tables found in the top k) and
+    strict_recall@k (share of questions with every needed table found)."""
+    out: dict[str, float] = {"n": len(cases)}
     for k in KS:
-        covered = 0
+        complete = found = needed = 0
         for ranking, case in zip(rankings, cases):
             sent = (_completed(ranking, case, k) if join_paths
                     else set(ranking[:k]))
-            covered += set(case["gold"]) <= sent
-        out[f"recall@{k}"] = round(covered / max(1, len(cases)), 4)
+            gold = set(case["gold"])
+            complete += gold <= sent
+            found += len(gold & sent)
+            needed += len(gold)
+        out[f"recall@{k}"] = round(found / max(1, needed), 4)
+        out[f"strict_recall@{k}"] = round(complete / max(1, len(cases)), 4)
     return out
 
 
@@ -172,6 +196,13 @@ def evaluate(name: str, cases: list[dict]) -> dict[str, dict]:
 
 def main() -> None:
     everything = {
+        "definitions": {
+            "recall@k": "§12.2: share of all the tables the gold queries need "
+                        "that are in the top k",
+            "strict_recall@k": "share of questions with every needed table in the top k",
+            "measured_on": "Spider dev; the synthetic held-out test split "
+                           "(ml/data/synth/test.jsonl)",
+        },
         "spider-dev": evaluate("Spider dev (unseen databases)", _spider_cases()),
         "warehouse-test": evaluate("Warehouse test pairs", _warehouse_cases()),
     }

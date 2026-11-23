@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-257%20passing-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-301%20passing-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -190,10 +190,12 @@ docker compose --profile train up -d trainer
 docker compose logs -f trainer
 ```
 
-Every stage checkpoints as it goes and resumes from its own checkpoint, so an
-interruption costs minutes rather than the run. The checkpoints land in
-`ml/checkpoints/`, which the `api` container mounts read-only — retraining is
-a restart, not a rebuild.
+Each CodeT5 stage saves its whole training state every few minutes and
+resumes from exactly there, so an interruption costs minutes rather than the
+run; the retriever, about twenty minutes, starts again. A finished model
+replaces the one in `ml/checkpoints/` only when its stage completes, and the
+`api` container mounts that folder read-only — retraining is a restart, not a
+rebuild.
 
 ### How these are measured
 
@@ -625,7 +627,7 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**257 tests.** 194 of them run anywhere, without a database:
+**301 tests.** 237 of them run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
@@ -635,9 +637,14 @@ make test-privileges    # the Postgres assertions, against the live database
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
 | `test_models.py` | The seams around the two models: the input format both training and serving must agree on, ranking and cutoff, the confidence the router routes on, and that a missing checkpoint degrades instead of failing |
 | `test_api.py` | The real app end to end: sign-in, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, layer 1 |
+| `test_describe.py` | The column descriptions introspection writes, pinned for all 86 columns of the 18 tables |
+| `test_retriever_text.py` | The table text Model A embeds is identical in serving and in training, carries every column's description, and fits MiniLM's 256 tokens |
+| `test_synth.py` | The synthetic pairs: the eight suggested questions in no split, held-out shapes never trained, one SQL per question, every gold SQL past the validator |
+| `test_training.py` | The training machinery: recall@k as §12.2 defines it, the valid-query rate, crash-safe checkpoint swaps and resume, inputs shaped like what the API sends |
 
-And **63 that only Postgres can answer**, run in the container — the privilege
-assertions below, the seed's guarantees on the live warehouses, plus three
+And **64 that only Postgres can answer**, run in the container — the privilege
+assertions below, the seed's guarantees on the live warehouses, the two
+registry readers agreeing on the model's table text, plus three
 suites that SQLite cannot host at all (the
 overlay lives in a *schema*, uploads create schemas, and neither exists in
 SQLite):

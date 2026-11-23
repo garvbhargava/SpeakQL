@@ -103,7 +103,9 @@ services:
 
   # Training, on the `train` profile. In a container because it takes hours on
   # CPU and nothing about that should depend on a terminal staying open: the
-  # daemon owns it, every stage checkpoints as it goes, and a restart resumes.
+  # daemon owns it. Each CodeT5 stage saves its whole state every few minutes
+  # and a restart resumes from there; the retriever, about twenty minutes,
+  # starts again. After a laptop restart, bring the trainer up again by hand.
   trainer:
     build:
       context: .

@@ -147,12 +147,16 @@ def introspect(meta: Session, engine: Engine, connection_id: int, *,
         in foreign_keys
     }
 
+    keys = {(schema_name, table_name, column_name)
+            for schema_name, table_name, column_name in primary_keys}
+
     meta.execute(delete(SchemaColumn).where(SchemaColumn.connection_id == connection_id))
     meta.execute(delete(EditableTable).where(EditableTable.connection_id == connection_id))
 
     tables: set[tuple[str, str]] = set()
     for schema_name, table_name, column_name, data_type, nullable in columns:
         tables.add((schema_name, table_name))
+        where = (schema_name, table_name, column_name)
         meta.add(SchemaColumn(
             connection_id=connection_id,
             schema_name=schema_name,
@@ -162,7 +166,9 @@ def introspect(meta: Session, engine: Engine, connection_id: int, *,
             # Recorded because "no units recorded" means IS NULL, and a model
             # that cannot see which columns are nullable writes units = 0.
             is_nullable=(nullable == "YES"),
-            description=_describe(table_name, column_name),
+            description=_describe(table_name, column_name,
+                                  is_key=where in keys,
+                                  references_to=references.get(where)),
             # Nothing is public until an owner says so. Defaulting to public
             # would mean a viewer could read a column the day it was added.
             is_public=False,
@@ -186,8 +192,16 @@ def introspect(meta: Session, engine: Engine, connection_id: int, *,
     return result
 
 
+# Matched against the column's LAST word, its head noun, never as substrings:
+# "country" contains "count" and "discount_pct" contains "count" too, and both
+# were described as "how many". The head noun is what the column holds:
+# total_units holds units, unit_price holds a price.
 _MONEY = ("amount", "total", "price", "cost", "revenue", "value", "sales")
-_COUNT = ("units", "qty", "quantity", "count", "number")
+_COUNT = ("units", "qty", "quantity", "count")
+_PERCENT = ("pct", "percent", "percentage")
+# Words that begin with a vowel letter but not a vowel sound, and the reverse.
+_SAYS_A = ("uni", "use", "usu", "eu", "one")
+_SAYS_AN = ("hour", "honest", "honour", "honor")
 
 
 def _singular(table_name: str) -> str:
@@ -198,7 +212,23 @@ def _singular(table_name: str) -> str:
     return table_name[:-1] if table_name.endswith("s") else table_name
 
 
-def _describe(table_name: str, column_name: str) -> str | None:
+def _noun(name: str) -> str:
+    """A table or column name as words: purchase_orders -> "purchase order"."""
+    return _singular(name).replace("_", " ")
+
+
+def _a(phrase: str) -> str:
+    """The phrase with "a" or "an", by sound rather than by letter."""
+    word = phrase.lower()
+    if word.startswith(_SAYS_AN):
+        return f"an {phrase}"
+    if word.startswith(_SAYS_A):
+        return f"a {phrase}"
+    return f"{'an' if word[:1] in 'aeiou' else 'a'} {phrase}"
+
+
+def _describe(table_name: str, column_name: str, *, is_key: bool = False,
+              references_to: str | None = None) -> str | None:
     """A first-pass description, so retrieval has more than an identifier to
     match against. An owner can replace it, and a real comment on the column
     beats both -- but an empty description helps nobody.
@@ -206,25 +236,43 @@ def _describe(table_name: str, column_name: str) -> str | None:
     These are read by the retriever and shown to the generator, so they have
     to be sentences rather than noise: the first version turned `order_date`
     into "when the order order", which is worse than saying nothing.
-    """
-    thing = _singular(table_name)
-    words = column_name.replace("_", " ")
 
+    What the catalogue knows comes first: a primary key is the table's
+    identifier whatever it is called (po_id, ticket_id), and a foreign key
+    belongs to the table it references. The name is only a fallback.
+    """
+    thing = _noun(table_name)
+    words = column_name.split("_")
+    head = words[-1]
+
+    if is_key:
+        return f"identifier of {_a(thing)}"
+    if references_to:
+        return f"the {_noun(references_to.split('.')[-2])} this {thing} belongs to"
     if column_name.endswith("_id"):
         target = _singular(column_name[:-3])
-        if target in (thing, table_name):
-            return f"identifier of a {thing}"
-        return f"the {target} this {thing} belongs to"
+        if target in (_singular(table_name), table_name):
+            return f"identifier of {_a(thing)}"
+        return f"the {target.replace('_', ' ')} this {thing} belongs to"
     for suffix in ("_date", "_at", "_on"):
         if column_name.endswith(suffix):
             stem = column_name[: -len(suffix)]
-            if stem in (thing, table_name):
+            if stem in (_singular(table_name), table_name):
                 return f"the date of the {thing}"
-            return f"the date the {thing} was {stem.replace('_', ' ')}"
+            verb = stem.replace("_", " ")
+            # starts_on, ends_on: a verb in the present tense, not "was starts"
+            if stem.endswith("s") and not stem.endswith("ss"):
+                return f"the date the {thing} {verb}"
+            return f"the date the {thing} was {verb}"
     if column_name in ("name", "title", "label"):
+        return f"the {column_name} of the {thing}"
+    if column_name.endswith("_name") and column_name[:-5] in (
+            _singular(table_name), table_name):
         return f"the name of the {thing}"
-    if any(word in column_name for word in _MONEY):
-        return f"{words} of a {thing}, in money"
-    if any(word in column_name for word in _COUNT):
-        return f"how many, for a {thing}"
-    return f"{words} of a {thing}"
+    if head in _PERCENT and len(words) > 1:
+        return f"{' '.join(words[:-1])} of {_a(thing)}, as a percentage"
+    if head in _MONEY:
+        return f"{' '.join(words)} of {_a(thing)}, in money"
+    if head in _COUNT or column_name.startswith(("number_of_", "num_")):
+        return f"how many, for {_a(thing)}"
+    return f"{' '.join(words)} of {_a(thing)}"

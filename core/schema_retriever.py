@@ -28,6 +28,18 @@ log = logging.getLogger("speakql.retriever")
 DEFAULT_K = 8
 CUTOFF = 0.15   # below this a table is not sent to the generator at all
 
+# How many tables CodeT5 is shown. The top MIN_SENT of Model A's ranking are
+# always sent, whatever their scores; MARGIN prunes only the tables after
+# them; and the join paths never take the total past MAX_SENT (DEFAULT_K
+# retrieved plus three bridges). ml/serialize.py builds every training schema
+# with these same functions, so the model is trained on what it is served.
+# The spec fixes neither number; these are ours. Before them the margin alone
+# decided, and on the 18-table warehouse it sent one or two tables for about
+# a third of the held-out questions -- a schema size training never showed
+# the model, which then wrote "the most units" as ORDER BY COUNT(*).
+MIN_SENT = 3
+MAX_SENT = 11
+
 
 @dataclass(frozen=True)
 class Column:
@@ -153,17 +165,31 @@ class LexicalRetriever(Retriever):
 # ------------------------------------------------------------- embedding ----
 
 def table_document(table: str, columns: Iterable[str],
-                   description: str | None = None) -> str:
+                   descriptions: Iterable[str | None] | None = None) -> str:
     """What a table looks like to Model A.
+
+    Each column carries its own description when it has one --
+    "amount (amount of an order, in money)". Column names alone cannot tell
+    orders.amount from purchase_orders.amount; the descriptions can. Until
+    v6.1 the API appended only the first column description it found (the
+    primary key's, "identifier of a ...") and training appended none, so the
+    model was never shown the text it was searched with.
 
     **This is a contract with ml/**: the index is built from this text and the
     model was trained on it. Change it and both have to be rebuilt, or
     retrieval quietly gets worse with nothing to show why.
+    tests/test_retriever_text.py checks that serving and training build it
+    identically for every table of the seeded warehouse.
     """
-    text = f"table {table} with columns {', '.join(columns)}"
-    if description:
-        text += f". {description}"
-    return text
+    names = list(columns)
+    if descriptions is not None:
+        notes = list(descriptions)
+        if len(notes) != len(names):
+            raise ValueError(f"{table}: {len(names)} columns but "
+                             f"{len(notes)} descriptions")
+        names = [f"{name} ({note})" if note else name
+                 for name, note in zip(names, notes)]
+    return f"table {table} with columns {', '.join(names)}"
 
 
 class EmbeddingRetriever(Retriever):
@@ -181,9 +207,9 @@ class EmbeddingRetriever(Retriever):
 
     name = "minilm-faiss"
 
-    # Everything more than this far below the best match is not sent to the
-    # generator. On a six-table warehouse nothing is pruned; on a registered
-    # database with two hundred tables, almost everything is.
+    # After the top MIN_SENT, everything more than this far below the best
+    # match is not sent to the generator. On a registered database with two
+    # hundred tables almost everything past the first few is pruned.
     MARGIN = 0.22
 
     def __init__(self, checkpoint: str | None = None,
@@ -223,10 +249,11 @@ class EmbeddingRetriever(Retriever):
         return self._model
 
     def _index_for(self, by_table: dict[str, list[Column]]):
-        """Embed each table once, and keep it. Keyed by the schema itself, so
-        a reindex that changes a column invalidates the entry."""
+        """Embed each table once, and keep it. Keyed by the schema itself --
+        names and descriptions, since both are in the embedded text -- so a
+        reindex that changes either invalidates the entry."""
         key = tuple(sorted(
-            (table, tuple(c.column_name for c in columns))
+            (table, tuple((c.column_name, c.description) for c in columns))
             for table, columns in by_table.items()
         ))
         if key in self._cache:
@@ -238,7 +265,7 @@ class EmbeddingRetriever(Retriever):
             table_document(
                 name.split(".")[-1],
                 [c.column_name for c in by_table[name]],
-                next((c.description for c in by_table[name] if c.description), None),
+                [c.description for c in by_table[name]],
             )
             for name in names
         ]
@@ -286,10 +313,12 @@ class EmbeddingRetriever(Retriever):
 
         best = ranked[0][1]
         out: list[Scored] = []
-        for table, similarity in ranked:
+        for place, (table, similarity) in enumerate(ranked):
             # Cosine is -1..1; the interface and the cutoff are 0..1.
             score = round(max(0.0, (similarity + 1) / 2), 3)
-            if similarity < best - self.MARGIN:
+            if place < MIN_SENT:
+                score = max(score, CUTOFF)               # always sent
+            elif similarity < best - self.MARGIN:
                 score = 0.0                              # below CUTOFF: not sent
             out.append(Scored(table, score, by_table[table]))
         return out
@@ -339,10 +368,15 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
     generator handed those two tables and nothing else invents a join key --
     `orders.region_id`, which does not exist. Every model did it; the fix is
     not a better model, it is giving it the path.
+
+    Never more than MAX_SENT tables in all: a bridge that would pass it is
+    not added, and a ranking that already passes it is cut to it.
     """
     chosen = [s for s in scored if s.above_cutoff]
     if len(chosen) < 2:
         return scored
+    if len(chosen) > MAX_SENT:
+        return _capped(scored)
 
     graph = _fk_graph(columns)
     by_table: dict[str, list[Column]] = {}
@@ -355,7 +389,7 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
 
     for other in (s.table for s in chosen[1:]):
         for step in _path(graph, anchor, other):
-            if step in present or len(added) >= limit:
+            if step in present or len(added) >= limit or len(present) >= MAX_SENT:
                 continue
             if step not in by_table:
                 continue
@@ -363,6 +397,20 @@ def complete_join_paths(scored: list[Scored], columns: list[Column], *,
             added.append(Scored(step, CUTOFF, by_table[step], bridge=True))
 
     return scored + added
+
+
+def _capped(scored: list[Scored]) -> list[Scored]:
+    """The first MAX_SENT tables above the cutoff, in rank order; the rest
+    stay in the list, below it, so they are not sent."""
+    out: list[Scored] = []
+    sent = 0
+    for item in scored:
+        if item.above_cutoff:
+            sent += 1
+            if sent > MAX_SENT:
+                item = Scored(item.table, 0.0, item.columns, item.bridge)
+        out.append(item)
+    return out
 
 
 # ------------------------------------------------------------ formatting ----
