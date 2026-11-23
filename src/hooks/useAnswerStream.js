@@ -119,6 +119,13 @@ export default function useAnswerStream() {
     }
 
     dispatch(firstAction)
+    // Wait one microtask before sending. React's StrictMode mounts a turn,
+    // unmounts it and mounts it again in the same tick while developing; a
+    // request sent at once would reach the API twice, and the cancelled copy
+    // would still write its query_log row. A request cancelled by then is
+    // never sent.
+    await null
+    if (mine.signal.aborted) return
     try {
       const response = await open(mine.signal)
       live({ type: 'opened' })

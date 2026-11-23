@@ -1,0 +1,96 @@
+import { useEffect, useRef } from 'react'
+import useAnswerStream from '../../hooks/useAnswerStream.js'
+import { KINDS } from '../../api/errors.js'
+import { clockAfter } from '../../screens/ask/answer.js'
+import Ladder from './Ladder.jsx'
+import AnswerCard from './AnswerCard.jsx'
+import Strip from '../Strip.jsx'
+
+/**
+ * One question and its answer, as it streams. The question is asked once,
+ * when the turn appears; the persona can change afterwards without asking
+ * again (test 65), because the card only decides what to show.
+ */
+export default function Turn({ request, persona, onDone }) {
+  const { state, start, choose, retry } = useAnswerStream()
+  const reported = useRef(null)
+
+  useEffect(() => {
+    start(request)
+  }, [request, start])
+
+  // Tell the screen when the turn has finished, once per `done`, so a
+  // follow-up can name the thread (§14.2 step 12).
+  useEffect(() => {
+    if (state.done && reported.current !== state.done) {
+      reported.current = state.done
+      onDone?.(state.done)
+    }
+  }, [state.done, onDone])
+
+  const { status, terminal, done, error, choice } = state
+  const answered = terminal && terminal.type !== 'error'
+
+  return (
+    <section className="mb-22" data-testid="turn" data-status={status}>
+      <div className="flex gap-9 items-baseline mb-11">
+        <h3 className="text-lead font-semibold tracking-tight m-0" data-testid="question">
+          {request.question}
+        </h3>
+      </div>
+
+      {choice && (
+        <Strip className="mb-11" data-testid="understood-as">
+          <b className="text-ink font-semibold">Understood as:</b> {choice.label}, {choice.definition}.
+        </Strip>
+      )}
+
+      <Ladder state={state} />
+
+      {answered && (
+        <div className="mt-11">
+          <AnswerCard
+            terminal={terminal}
+            done={done}
+            persona={persona}
+            onChoose={status === 'done' ? choose : undefined}
+            choosing={status === 'streaming'}
+          />
+        </div>
+      )}
+
+      {status === 'failed' && error && <Failure error={error} onRetry={retry} />}
+    </section>
+  )
+}
+
+/** A failure, not a refusal: the retry strip, never a seal band, because
+ *  there is no answer to seal (Frontend Specification §13). */
+function Failure({ error, onRetry }) {
+  const limited = error.kind === KINDS.RATE_LIMITED
+  return (
+    <div className="mt-11" role="alert" data-testid="failure">
+      <Strip tone={limited ? 'awaiting' : 'blocked'}>
+        <b className="text-ink font-semibold">{error.message}</b>
+        {limited && error.retryAfter != null && (
+          <>
+            {' '}
+            Asking resumes at <span className="font-mono">{clockAfter(error.retryAfter)}</span>. There is
+            nothing to retry until then.
+          </>
+        )}
+        {!limited && error.action && (
+          <div className="mt-10">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="border border-rule2 rounded-r px-12 py-6 text-note bg-panel hover:bg-sunk transition-colors"
+            >
+              {error.action}
+            </button>
+          </div>
+        )}
+      </Strip>
+    </div>
+  )
+}

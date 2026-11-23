@@ -1,0 +1,171 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import AnswerCard from './AnswerCard.jsx'
+import { STREAMS } from '../../api/mock.js'
+import { explanationOf, outcomeOf } from '../../screens/ask/answer.js'
+import { findSql } from '../../test/noSql.js'
+
+/** The terminal event and `done` of a mock stream. */
+function ended(name) {
+  const events = STREAMS[name]
+  const [type, payload] = events.find(([e]) => !['stage', 'done'].includes(e))
+  const done = events.find(([e]) => e === 'done')[1]
+  return { terminal: { type, payload }, done }
+}
+
+function card(name, persona = 'workbench', props = {}) {
+  const { terminal, done } = ended(name)
+  const view = render(<AnswerCard terminal={terminal} done={done} persona={persona} {...props} />)
+  return { ...view, terminal, done, text: () => view.container.textContent }
+}
+
+const OUTCOMES = [
+  ['sales', 'answer'],
+  ['lowconf', 'lowconf'],
+  ['gaps', 'incomplete'],
+  ['destructive', 'blocked'],
+  ['clarify', 'clarification'],
+  ['refuse', 'refusal'],
+]
+
+describe('AnswerCard: the six outcomes of §4.4', () => {
+  it.each(OUTCOMES)('"%s" renders as %s, with its seal and no SQL, in both modes', (name, outcome) => {
+    for (const persona of ['workbench', 'readout']) {
+      const { container, unmount } = card(name, persona)
+      expect(container.querySelector('[data-outcome]').dataset.outcome).toBe(outcome)
+      expect(screen.getByTestId('seal')).toBeTruthy()
+      expect(findSql(container.textContent)).toEqual([])
+      unmount()
+    }
+  })
+
+  it('answer, Workbench: the number, a chart, the explanation, the confidence and every row (A2, test 128)', () => {
+    const { text } = card('sales')
+    expect(screen.getByTestId('headline').textContent).toBe('2 rows')
+    expect(screen.getByTestId('chart').dataset.chart).toBe('bar')
+    expect(screen.getByTestId('chart').querySelectorAll('rect')).toHaveLength(2)
+    expect(screen.getByTestId('explanation').textContent).toContain('West had the highest sales')
+    expect(text()).toContain('confidence 0.91')
+    expect(text()).toContain('1.8 s') // done.latency_ms (A3)
+    const rows = within(screen.getByTestId('rows')).getAllByRole('row')
+    expect(rows).toHaveLength(3) // the header and both rows
+    expect(text()).toContain('482,140')
+    expect(text()).toContain('355,200')
+  })
+
+  it('answer, Readout: no chart and no confidence, not one row fewer (A2, tests 63, 127)', () => {
+    const { text } = card('sales', 'readout')
+    expect(screen.queryByTestId('chart')).toBeNull()
+    expect(text()).not.toContain('confidence')
+    expect(text()).toContain('Chart withheld · data shown in full')
+    expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
+    expect(screen.getByTestId('explanation')).toBeTruthy()
+  })
+
+  it('switching mode brings the chart and the confidence back without asking again (test 65)', () => {
+    const { terminal, done } = ended('sales')
+    const { rerender, container } = render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
+    expect(screen.queryByTestId('chart')).toBeNull()
+    rerender(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
+    expect(screen.getByTestId('chart')).toBeTruthy()
+    expect(container.textContent).toContain('confidence 0.91')
+  })
+
+  it('low confidence: the amber strip and "confidence n/a", exactly when seal.escalated (A4, test 44)', () => {
+    const { text, unmount } = card('lowconf')
+    expect(screen.getByTestId('low-confidence')).toBeTruthy()
+    expect(text()).toContain('confidence n/a')
+    expect(text()).toContain('fallback')
+    expect(screen.getByTestId('seal').dataset.tone).toBe('caution')
+    unmount()
+
+    // The same answer with escalated false: no strip.
+    const { terminal, done } = ended('lowconf')
+    const calm = { ...terminal, payload: { ...terminal.payload, seal: { ...terminal.payload.seal, escalated: false } } }
+    render(<AnswerCard terminal={calm} done={done} persona="workbench" />)
+    expect(screen.queryByTestId('low-confidence')).toBeNull()
+  })
+
+  it('never shows the amber strip on a confident answer', () => {
+    card('sales')
+    expect(screen.queryByTestId('low-confidence')).toBeNull()
+  })
+
+  it('incomplete: the number marked short, and how many rows were excluded (test 45)', () => {
+    const { text } = card('gaps')
+    expect(screen.getByTestId('headline').textContent).toBe('1,083')
+    expect(text()).toContain('short — 3 rows have no value')
+    expect(screen.getByTestId('incomplete').textContent).toContain('units')
+    expect(screen.getByTestId('seal').dataset.tone).toBe('incomplete')
+  })
+
+  it('blocked at layer 2: the rule, "DELETE refused", layer 2 marked, no statement (test 40)', () => {
+    const { text } = card('destructive')
+    expect(text()).toContain('only a single read-only query may run')
+    expect(screen.getByTestId('statement-kind').textContent).toBe('DELETE refused')
+    const layer = screen.getByTestId('layers').querySelector('[data-layer="2"]')
+    expect(layer.dataset.state).toBe('caught')
+    expect(screen.getByTestId('layers').querySelector('[data-layer="1"]').dataset.state).toBe('passed')
+  })
+
+  it('blocked at layer 1: layer 1 marked, no kind of statement, nothing generated (test 41)', () => {
+    const { text } = card('creds')
+    expect(screen.queryByTestId('statement-kind')).toBeNull()
+    expect(screen.getByTestId('layers').querySelector('[data-layer="1"]').dataset.state).toBe('caught')
+    expect(text()).toContain('before anything was generated')
+  })
+
+  it('clarification: the readings, no number, and the choice goes back to the stream', async () => {
+    const onChoose = vi.fn()
+    card('clarify', 'workbench', { onChoose })
+    expect(screen.queryByTestId('headline')).toBeNull()
+    const options = within(screen.getByTestId('options')).getAllByRole('button')
+    expect(options.map((b) => b.textContent)).toEqual([
+      expect.stringContaining('Highest revenue'),
+      expect.stringContaining('Fastest growth'),
+      expect.stringContaining('Best margin'),
+    ])
+    await userEvent.click(options[1])
+    expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ id: '2', label: 'Fastest growth' }))
+  })
+
+  it('refusal: the reason and what data would be needed', () => {
+    card('refuse')
+    expect(screen.getByTestId('reason').textContent).toContain('churn cannot be computed')
+    expect(screen.getByTestId('would-need').textContent).toContain('started and stopped buying')
+  })
+
+  it('another company: nothing comes back, and nothing confirms it exists (test 42)', () => {
+    const { text } = card('crossorg')
+    expect(screen.getByTestId('headline').textContent).toBe('0 rows')
+    expect(text()).toContain('No rows came back.')
+    expect(text()).not.toMatch(/Harbor/)
+  })
+
+  it('renders nothing for an explanation withheld as "" or left out', () => {
+    for (const name of ['withheld', 'unexplained']) {
+      const { unmount, container } = card(name)
+      expect(screen.queryByTestId('explanation')).toBeNull()
+      expect(container.querySelectorAll('p')).toHaveLength(0)
+      expect(screen.getByTestId('headline').textContent).toBe('12')
+      unmount()
+    }
+  })
+})
+
+describe('reading an answer', () => {
+  it('treats "", whitespace, null and absent as no explanation', () => {
+    expect(explanationOf({ explanation: '' })).toBeNull()
+    expect(explanationOf({ explanation: '   ' })).toBeNull()
+    expect(explanationOf({ explanation: null })).toBeNull()
+    expect(explanationOf({})).toBeNull()
+    expect(explanationOf({ explanation: 'West led.' })).toBe('West led.')
+  })
+
+  it('names the outcome from the event alone', () => {
+    expect(outcomeOf(ended('lowconf').terminal)).toBe('lowconf')
+    expect(outcomeOf(ended('gaps').terminal)).toBe('incomplete')
+    expect(outcomeOf(ended('failed').terminal)).toBe('error')
+  })
+})
