@@ -110,7 +110,8 @@
   --tracking-title: -0.018em;
   --tracking-tight: -0.01em;
   --tracking-figures: 0.03em;
-  --tracking-chip: 0.04em;
+  --tracking-chip: 0.05em; /* chips (mockup .chip) */
+  --tracking-mode: 0.07em; /* the seal's outcome, the mode switch, a probe's label */
   --tracking-caps: 0.08em;
   --tracking-eyebrow: 0.09em;
 
@@ -320,7 +321,7 @@
 
 /* --- status washes, as utilities, so the strength follows the ground ---
    `bg-tint-verified` is a light wash of a status colour; `border-tint-*` the
-   edge it claims; `bg-seal-*` and `bg-wash-*` the same wash laid over the
+   edge it claims over the hairline (mockup .chip.verified); `bg-seal-*` and `bg-wash-*` the same wash laid over the
    sunk and panel surfaces. Each takes only a colour token. */
 @utility bg-tint-* {
   background-color: color-mix(in srgb, --value(--color-*) var(--tint), transparent);
@@ -329,7 +330,7 @@
   background-color: color-mix(in srgb, --value(--color-*) var(--tint2), transparent);
 }
 @utility border-tint-* {
-  border-color: color-mix(in srgb, --value(--color-*) var(--tint-edge), transparent);
+  border-color: color-mix(in srgb, --value(--color-*) var(--tint-edge), var(--color-rule2));
 }
 @utility bg-seal-* {
   background-color: color-mix(in srgb, --value(--color-*) var(--tint), var(--color-sunk));

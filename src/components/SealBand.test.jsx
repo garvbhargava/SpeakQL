@@ -28,10 +28,24 @@ describe('SealBand (§3.5, v6.1 A2–A4)', () => {
     expect(text).toContain('1 row')
   })
 
-  it('names the outcome by its tone', () => {
-    render(<SealBand tone="blocked" />)
-    expect(screen.getByTestId('seal').dataset.tone).toBe('blocked')
-    expect(screen.getByText('refused by the validator')).toBeTruthy()
+  it('names the outcome as the mockup does, and tints the band only where it needs attention', () => {
+    const labels = {
+      answer: 'Answered',
+      incomplete: 'Incomplete',
+      caution: 'Low confidence',
+      clarify: 'Clarification needed',
+      blocked: 'Blocked',
+      refusal: 'Cannot answer',
+    }
+    const tinted = { blocked: 'bg-seal-blocked', clarify: 'bg-seal-clarify', caution: 'bg-seal-caution', incomplete: 'bg-seal-caution' }
+    for (const [tone, label] of Object.entries(labels)) {
+      const { unmount } = render(<SealBand tone={tone} />)
+      const seal = screen.getByTestId('seal')
+      expect(seal.dataset.tone).toBe(tone)
+      expect(screen.getByText(label)).toBeTruthy()
+      expect(seal.className).toContain(tinted[tone] ?? 'bg-sunk')
+      unmount()
+    }
   })
 
   it('formats milliseconds the way a person reads them', () => {
@@ -46,6 +60,15 @@ describe('Chip (§3.5)', () => {
     expect(container.querySelectorAll('[aria-hidden="true"]').length).toBe(1)
     rerender(<Chip>plain</Chip>)
     expect(container.querySelectorAll('[aria-hidden="true"]').length).toBe(0)
+  })
+
+  it('is 10px mono with a 2px radius on the panel ground (mockup .chip)', () => {
+    const { container } = render(<Chip tone="blocked">x</Chip>)
+    const chip = container.firstChild.className
+    expect(chip).toContain('text-meta')
+    expect(chip).toContain('rounded-hair')
+    expect(chip).toContain('bg-panel')
+    expect(chip).toContain('border-tint-blocked')
   })
 
   it('falls back to neutral for an unknown tone', () => {
