@@ -15,7 +15,7 @@
       "strict_recall@5": 0.9845,
       "recall@10": 1.0,
       "strict_recall@10": 1.0,
-      "seconds": 0.2
+      "seconds": 0.3
     },
     "minilm-off-the-shelf": {
       "n": 1034,
@@ -27,7 +27,7 @@
       "strict_recall@5": 0.9942,
       "recall@10": 0.9994,
       "strict_recall@10": 0.999,
-      "seconds": 12.2
+      "seconds": 15.7
     },
     "minilm-fine-tuned": {
       "n": 1034,
@@ -39,7 +39,7 @@
       "strict_recall@5": 0.999,
       "recall@10": 1.0,
       "strict_recall@10": 1.0,
-      "seconds": 7.4
+      "seconds": 9.7
     },
     "lexical + join paths": {
       "n": 1034,
@@ -77,73 +77,73 @@
   },
   "warehouse-test": {
     "lexical": {
-      "n": 265,
-      "recall@1": 0.4186,
-      "strict_recall@1": 0.3585,
-      "recall@3": 0.6454,
-      "strict_recall@3": 0.5396,
-      "recall@5": 0.6887,
-      "strict_recall@5": 0.5774,
-      "recall@10": 0.8825,
-      "strict_recall@10": 0.7849,
-      "seconds": 0.2
+      "n": 271,
+      "recall@1": 0.4214,
+      "strict_recall@1": 0.3542,
+      "recall@3": 0.6512,
+      "strict_recall@3": 0.5461,
+      "recall@5": 0.6956,
+      "strict_recall@5": 0.5867,
+      "recall@10": 0.8851,
+      "strict_recall@10": 0.7897,
+      "seconds": 0.3
     },
     "minilm-off-the-shelf": {
-      "n": 265,
-      "recall@1": 0.3897,
-      "strict_recall@1": 0.3283,
-      "recall@3": 0.5711,
-      "strict_recall@3": 0.566,
-      "recall@5": 0.6474,
-      "strict_recall@5": 0.6302,
-      "recall@10": 0.8062,
-      "strict_recall@10": 0.7736,
-      "seconds": 7.0
+      "n": 271,
+      "recall@1": 0.3911,
+      "strict_recall@1": 0.3247,
+      "recall@3": 0.5706,
+      "strict_recall@3": 0.5609,
+      "recall@5": 0.6472,
+      "strict_recall@5": 0.6384,
+      "recall@10": 0.8004,
+      "strict_recall@10": 0.7786,
+      "seconds": 12.6
     },
     "minilm-fine-tuned": {
-      "n": 265,
-      "recall@1": 0.5381,
-      "strict_recall@1": 0.4264,
-      "recall@3": 0.934,
-      "strict_recall@3": 0.9094,
-      "recall@5": 0.9711,
-      "strict_recall@5": 0.9585,
-      "recall@10": 0.9856,
-      "strict_recall@10": 0.9736,
-      "seconds": 3.8
+      "n": 271,
+      "recall@1": 0.5363,
+      "strict_recall@1": 0.4207,
+      "recall@3": 0.9355,
+      "strict_recall@3": 0.9114,
+      "recall@5": 0.9718,
+      "strict_recall@5": 0.9631,
+      "recall@10": 0.9859,
+      "strict_recall@10": 0.9742,
+      "seconds": 1.6
     },
     "lexical + join paths": {
-      "n": 265,
-      "recall@1": 0.4186,
-      "strict_recall@1": 0.3585,
-      "recall@3": 0.7876,
-      "strict_recall@3": 0.6868,
-      "recall@5": 0.8454,
-      "strict_recall@5": 0.7585,
-      "recall@10": 0.9505,
-      "strict_recall@10": 0.9094
+      "n": 271,
+      "recall@1": 0.4214,
+      "strict_recall@1": 0.3542,
+      "recall@3": 0.7923,
+      "strict_recall@3": 0.6937,
+      "recall@5": 0.8488,
+      "strict_recall@5": 0.7638,
+      "recall@10": 0.9516,
+      "strict_recall@10": 0.9114
     },
     "minilm-off-the-shelf + join paths": {
-      "n": 265,
-      "recall@1": 0.3897,
-      "strict_recall@1": 0.3283,
-      "recall@3": 0.6639,
-      "strict_recall@3": 0.6453,
-      "recall@5": 0.7856,
-      "strict_recall@5": 0.7736,
-      "recall@10": 0.866,
-      "strict_recall@10": 0.8528
+      "n": 271,
+      "recall@1": 0.3911,
+      "strict_recall@1": 0.3247,
+      "recall@3": 0.6714,
+      "strict_recall@3": 0.6531,
+      "recall@5": 0.7802,
+      "strict_recall@5": 0.7749,
+      "recall@10": 0.8649,
+      "strict_recall@10": 0.8561
     },
     "minilm-fine-tuned + join paths": {
-      "n": 265,
-      "recall@1": 0.5381,
-      "strict_recall@1": 0.4264,
-      "recall@3": 0.9402,
-      "strict_recall@3": 0.9208,
-      "recall@5": 0.9753,
-      "strict_recall@5": 0.9623,
-      "recall@10": 0.9856,
-      "strict_recall@10": 0.9736
+      "n": 271,
+      "recall@1": 0.5363,
+      "strict_recall@1": 0.4207,
+      "recall@3": 0.9456,
+      "strict_recall@3": 0.9225,
+      "recall@5": 0.9778,
+      "strict_recall@5": 0.9705,
+      "recall@10": 0.9859,
+      "strict_recall@10": 0.9742
     }
   }
 }

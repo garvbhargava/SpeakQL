@@ -4,58 +4,58 @@
   "started_from": "/srv/ml/checkpoints/generator-stage1",
   "with_spider": true,
   "spider_examples": 7000,
-  "warehouse_examples": 1669,
-  "examples": 8669,
+  "warehouse_examples": 1754,
+  "examples": 8754,
   "epochs": 6.0,
   "batch": 8,
   "accumulate": 2,
   "lr": 5e-05,
-  "steps": 3252,
+  "steps": 3288,
   "max_input": 384,
   "max_target": 160,
   "device": "cpu",
   "threads": 10,
-  "resumes": 0,
-  "fingerprint": "41777c3fcb40fd6d4c44b133ba037e2c5b9158f9507da49752863de8deabf5b3",
-  "sha256": "c631b3991dd35d38e1ee46c3ffd614f3119b0874ba42ffdb8c286aa71bd9f34f",
+  "resumes": 1,
+  "fingerprint": "65a298c5384a406c6767b5d505a4abc8316173386a495e373dde3b9004a0a0d0",
+  "sha256": "61330928c29616ccb1bac8328b99abd71c06ec9e6f0c6310a7fe664a63d13c87",
   "history": [
     {
       "epoch": 1,
-      "step": 542,
-      "dev_loss": 0.17496094310825522,
-      "minutes": 46.2
+      "step": 548,
+      "dev_loss": 0.1478913048548358,
+      "minutes": 61.0
     },
     {
       "epoch": 2,
-      "step": 1084,
-      "dev_loss": 0.07498865921727636,
-      "minutes": 93.8
+      "step": 1096,
+      "dev_loss": 0.06477622328592199,
+      "minutes": 121.4
     },
     {
       "epoch": 3,
-      "step": 1626,
-      "dev_loss": 0.047971141069534824,
-      "minutes": 141.2
+      "step": 1644,
+      "dev_loss": 0.037975897668816504,
+      "minutes": 181.0
     },
     {
       "epoch": 4,
-      "step": 2168,
-      "dev_loss": 0.03705394248456948,
-      "minutes": 186.5
+      "step": 2192,
+      "dev_loss": 0.03198976872400159,
+      "minutes": 230.7
     },
     {
       "epoch": 5,
-      "step": 2710,
-      "dev_loss": 0.03152981502088634,
-      "minutes": 229.0
+      "step": 2740,
+      "dev_loss": 0.027334348237629803,
+      "minutes": 274.6
     },
     {
       "epoch": 6,
-      "step": 3252,
-      "dev_loss": 0.02936014648135328,
-      "minutes": 271.8
+      "step": 3288,
+      "dev_loss": 0.027801578587275885,
+      "minutes": 317.9
     }
   ],
-  "minutes": 271.9,
+  "minutes": 318.0,
   "checkpoint": "/srv/ml/checkpoints/generator"
 }
