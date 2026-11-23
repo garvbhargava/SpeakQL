@@ -61,7 +61,7 @@ from core.explainer import explain
 from core.llm_client import LLMClient
 from core.router import Route, escalate, route
 from core.schema_retriever import (
-    Column, LexicalRetriever, complete_join_paths, context_for,
+    Column, LexicalRetriever, complete_join_paths, context_for, top_similarity,
 )
 from core.sql_generator import GemmaGenerator
 from core.validator import Permitted, null_companion, validate
@@ -635,6 +635,15 @@ def _schema_for(session, state, granted, question: str, run: _Run):
             would_need="its tables indexed: an owner runs `make reindex`"))
         return None
     retrieved = _retrieve(getattr(state, "retriever", None), question, columns)
+    # Nothing relevant (§4.1 step 4): even the best table is far from the
+    # question -- the weather, the server's version. Refused here, before a
+    # generator can write a confident query about the wrong thing.
+    top, floor = top_similarity(retrieved), state.settings.retrieval_min_similarity
+    if top is not None and top < floor:
+        run.entry.outcome = Outcome.REFUSED
+        run.entry.refused_by = f"nothing relevant retrieved: best table {top:.3f} < {floor:.2f}"
+        run.terminal = ("refusal", _NOTHING_RELEVANT)
+        return None
     # The tables a join has to pass through are added here rather than left
     # to the generator to invent -- see complete_join_paths.
     retrieved = complete_join_paths(retrieved, columns)
@@ -642,12 +651,15 @@ def _schema_for(session, state, granted, question: str, run: _Run):
     if not schema:
         run.entry.outcome = Outcome.REFUSED
         run.entry.refused_by = "nothing relevant retrieved"
-        run.terminal = ("refusal", schemas.RefusalEvent(
-            reason="nothing in this database looks related to that question",
-            would_need=("a table carrying the thing you asked about, or a "
-                        "column description that names it")))
+        run.terminal = ("refusal", _NOTHING_RELEVANT)
         return None
     return schema
+
+
+_NOTHING_RELEVANT = schemas.RefusalEvent(
+    reason="nothing in this database looks related to that question",
+    would_need=("a table carrying the thing you asked about, or a "
+                "column description that names it"))
 
 
 def _incomplete(read_engine, engines, connection, final_sql: str,

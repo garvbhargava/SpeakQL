@@ -24,7 +24,7 @@ from core.router import Route, route
 from core.schema_retriever import (
     MAX_SENT, MIN_SENT, Column, EmbeddingRetriever, LexicalRetriever,
     complete_join_paths, context_for, table_document, to_compact_schema,
-    to_schema_text,
+    to_schema_text, top_similarity,
 )
 from core.sql_generator import Candidate, CodeT5Generator, Generator, model_input
 from core.validator import Permitted
@@ -161,6 +161,26 @@ def test_the_embedding_retriever_ranks_by_similarity():
 
     assert [s.table for s in results][:2] == ["public.orders", "public.customers"]
     assert results[0].score > results[-1].score
+
+
+def test_retrieval_reports_how_close_the_best_table_is():
+    """§4.1 step 4 refuses when even the best table is far from the
+    question. The raw cosine is kept on every table -- including the ones the
+    MIN_SENT floor sends anyway -- so the floor cannot hide a poor match."""
+    retriever = _retriever({"shipments": 0.99, "orders": 0.10,
+                            "customers": 0.05, "regions": 0.01})
+    results = retriever.search("which carrier shipped the most units", COLUMNS, k=4)
+    assert top_similarity(results) == 0.99
+    orders = next(s for s in results if s.table == "public.orders")
+    assert orders.above_cutoff and orders.similarity == 0.1
+
+    unrelated = _retriever({"orders": 0.2, "customers": 0.1, "regions": 0.05,
+                            "shipments": 0.0}).search("weather tomorrow", COLUMNS, k=4)
+    assert top_similarity(unrelated) == 0.2
+
+
+def test_lexical_retrieval_has_no_similarity_to_refuse_on():
+    assert top_similarity(LexicalRetriever().search("total amount of orders", COLUMNS)) is None
 
 
 def test_an_unrelated_table_falls_below_the_cutoff():

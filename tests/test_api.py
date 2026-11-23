@@ -791,6 +791,47 @@ def test_without_gemma_a_refused_statement_is_a_stated_failure(client, asker):
     assert answer["retryable"] is True
 
 
+# ================================ nothing relevant (§4.1 step 4, §4.4) ======
+
+class _RetrieverAt:
+    """Model A, stubbed: `orders` is the best table, at this cosine."""
+
+    def __init__(self, similarity: float) -> None:
+        self.similarity = similarity
+
+    def search(self, question, columns, k=8):
+        from core.schema_retriever import Scored  # noqa: PLC0415
+        orders = [c for c in columns if c.table_name == "orders"]
+        return [Scored("public.orders", 0.9, orders, similarity=self.similarity)]
+
+
+@pytest.fixture
+def retriever_at():
+    def install(similarity: float):
+        _app().state.retriever = _RetrieverAt(similarity)
+    yield install
+    _app().state.retriever = None
+
+
+def test_a_question_nothing_in_the_database_matches_is_refused(client, asker, retriever_at):
+    retriever_at(0.2)
+    response = _ask(client, asker, "what will the weather be tomorrow", TOTALS)
+    answer = outcome(response)
+    assert answer["event"] == "refusal"
+    assert answer["stages"] == [1, 2, 3, 4, 12], "refused at step 4, before generation"
+    assert answer["would_need"]
+    row = _last_log_row(asker)
+    assert row.outcome == "refused"
+    assert row.refused_by == "nothing relevant retrieved: best table 0.200 < 0.30"
+    assert row.generated_sql is None, "no generator was asked"
+
+
+def test_a_question_at_the_floor_goes_on_to_the_generator(client, asker, retriever_at):
+    retriever_at(0.30)
+    answer = outcome(_ask(client, asker, "total amount of orders by region", TOTALS))
+    assert answer["event"] == "answer"
+
+
 def test_asking_into_someone_elses_thread_is_refused(client, asker):
     first = outcome(_ask(client, asker, "total amount of orders by region", TOTALS))
     other = sign_in(client, "intruder@gmail.com")

@@ -113,6 +113,13 @@ class Settings:
     otp_lockout_minutes: int = 15
     otp_resend_cooldown_seconds: int = 60
 
+    # --- retrieval refusal (§4.1 step 4) --------------------------------------
+    # Below this cosine between the question and the best-matching table,
+    # nothing in the database is relevant and the question is refused. Chosen
+    # on the development split only: no dev question falls below it (lowest
+    # 0.327); the test split and the hand-written set were not used.
+    retrieval_min_similarity: float = 0.30
+
     warnings: tuple[str, ...] = field(default=(), compare=False)
 
 
@@ -173,6 +180,11 @@ def load() -> Settings:
     if not 0.0 < threshold < 1.0:
         raise ConfigError(f"CONFIDENCE_THRESHOLD must sit between 0 and 1, got {threshold}")
 
+    retrieval_floor = _float("RETRIEVAL_MIN_SIMILARITY", 0.30)
+    if not -1.0 <= retrieval_floor < 1.0:
+        raise ConfigError("RETRIEVAL_MIN_SIMILARITY is a cosine: from -1 up to 1, "
+                          f"got {retrieval_floor}")
+
     encryption_key = _require("ENCRYPTION_KEY")
     if encryption_key == os.environ.get("SECRET_KEY", "").strip():
         raise ConfigError(
@@ -216,6 +228,7 @@ def load() -> Settings:
         rate_codes_per_address_hour=_int("RATE_CODES_PER_ADDRESS_HOUR", 10),
         rate_codes_per_ip_hour=_int("RATE_CODES_PER_IP_HOUR", 30),
         encryption_key=encryption_key,
+        retrieval_min_similarity=retrieval_floor,
         access_token_minutes=_int("ACCESS_TOKEN_MINUTES", 15),
         refresh_token_days=_int("REFRESH_TOKEN_DAYS", 7),
         otp_signup_ttl_seconds=_int("OTP_SIGNUP_TTL_SECONDS", 600),
