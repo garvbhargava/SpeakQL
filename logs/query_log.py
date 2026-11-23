@@ -55,6 +55,14 @@ class Entry:
     latency_ms: int | None = None
     row_count: int | None = None
     refused_by: str | None = None
+    # §12.1, v6.1
+    resolved_question: str | None = None
+    mode: str = "read"                # read | correct
+    persona: str | None = None
+    clarified: bool = False
+    used_pending: bool = False
+    valid: bool | None = None         # the validator's verdict, when it ran
+    reject_layer: int | None = None   # which safety layer refused it
 
 
 def write(session: Session, entry: Entry) -> QueryLog:
@@ -71,6 +79,13 @@ def write(session: Session, entry: Entry) -> QueryLog:
         latency_ms=entry.latency_ms,
         row_count=entry.row_count,
         refused_by=entry.refused_by,
+        resolved_question=entry.resolved_question,
+        mode=entry.mode,
+        persona=entry.persona,
+        clarified=entry.clarified,
+        used_pending=entry.used_pending,
+        valid=entry.valid,
+        reject_layer=entry.reject_layer,
     )
     session.add(row)
     session.flush()

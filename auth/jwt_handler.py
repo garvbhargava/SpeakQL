@@ -22,8 +22,10 @@ from dataclasses import dataclass
 import jwt
 
 ALGORITHM = "HS256"
-ACCESS_TTL = dt.timedelta(minutes=30)
-REFRESH_TTL = dt.timedelta(days=14)
+# §13.1: ACCESS_TOKEN_MINUTES=15, REFRESH_TOKEN_DAYS=7. The routes pass the
+# configured values; these are the same values, for callers that pass none.
+ACCESS_TTL = dt.timedelta(minutes=15)
+REFRESH_TTL = dt.timedelta(days=7)
 
 ISSUER = "speakql"
 
@@ -50,15 +52,17 @@ def _now() -> dt.datetime:
 
 
 def issue_access(secret: str, *, person_id: int, org_id: int,
-                 product_role: str, email: str) -> str:
+                 product_role: str, email: str,
+                 ttl: dt.timedelta = ACCESS_TTL) -> str:
     return _encode(secret, person_id, org_id, product_role, email,
-                   kind="access", ttl=ACCESS_TTL)
+                   kind="access", ttl=ttl)
 
 
 def issue_refresh(secret: str, *, person_id: int, org_id: int,
-                  product_role: str, email: str) -> str:
+                  product_role: str, email: str,
+                  ttl: dt.timedelta = REFRESH_TTL) -> str:
     return _encode(secret, person_id, org_id, product_role, email,
-                   kind="refresh", ttl=REFRESH_TTL)
+                   kind="refresh", ttl=ttl)
 
 
 def _encode(secret: str, person_id: int, org_id: int, product_role: str,

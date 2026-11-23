@@ -24,15 +24,14 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import create_engine, select, text
+from fastapi import APIRouter
+from sqlalchemy import create_engine, distinct, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from api import schemas
 from app.deps import EnginesDep, OwnerDep, PrincipalDep, SessionDep, SettingsDep
-from app.rbac import Denied
 from db.crypto import seal
-from db.entities import Connection, SchemaColumn
+from db.entities import AccessGrant, Connection, EditableTable, SchemaColumn
 from db.host_guard import check_host, external_url, pin
 from db.introspect import introspect
 from db.tenant_engine import ConnectionUnavailable
@@ -45,34 +44,63 @@ router_api = APIRouter(prefix="/api/connections", tags=["databases"])
 TEST_TIMEOUT = 5
 
 
-@router_api.get("", response_model=list[schemas.ConnectionOut])
+# The code's connection kinds, named as §8.1 and §10.3 name them.
+ORIGIN = {"internal": "hosted", "external": "external", "uploaded": "upload"}
+
+
+def connection_item(session, connection: Connection, db_role: str) -> schemas.ConnectionItem:
+    """One row of GET /api/connections. Credentials are absent from the
+    response model, so they cannot leak from here even by accident.
+
+    `editable`: whether this caller can correct anything here at all -- a
+    hosted database (§8.1), at analyst, with at least one table still open.
+    `row_count` is null: nothing records it without reading every database
+    on every listing.
+    """
+    tables = session.scalar(
+        select(func.count(distinct(SchemaColumn.schema_name + "." + SchemaColumn.table_name)))
+        .where(SchemaColumn.connection_id == connection.id)
+    ) or 0
+    open_table = session.scalar(select(EditableTable.id).where(
+        EditableTable.connection_id == connection.id,
+        EditableTable.editable.is_(True)).limit(1))
+    return schemas.ConnectionItem(
+        id=connection.id, name=connection.name,
+        origin=ORIGIN[connection.kind],  # type: ignore[arg-type]
+        table_count=tables, row_count=None,
+        db_role=db_role,  # type: ignore[arg-type]
+        editable=(connection.kind == "internal" and db_role == "analyst"
+                  and open_table is not None),
+    )
+
+
+@router_api.get("", response_model=list[schemas.ConnectionItem])
 def list_connections(principal: PrincipalDep,
-                     session: SessionDep) -> list[schemas.ConnectionOut]:
-    """Credentials are absent from the response model, so they cannot leak
-    from here even by accident."""
+                     session: SessionDep) -> list[schemas.ConnectionItem]:
+    """The databases this person may ask about, at their role on each. An
+    owner holds analyst on every database of their organisation; anyone else
+    sees the ones they hold a live grant on."""
     rows = session.scalars(
         select(Connection).where(Connection.org_id == principal.org_id)
-        .order_by(Connection.created_at.asc())
+        .order_by(Connection.created_at.asc(), Connection.id.asc())
     ).all()
-
-    out: list[schemas.ConnectionOut] = []
-    for row in rows:
-        count = len(set(session.scalars(
-            select(SchemaColumn.table_name)
-            .where(SchemaColumn.connection_id == row.id).distinct()
-        ).all()))
-        out.append(schemas.ConnectionOut(
-            id=row.id, name=row.name, kind=row.kind,  # type: ignore[arg-type]
-            database_name=row.database_name, host=row.host,
-            table_count=count, created_at=row.created_at,
-        ))
-    return out
+    if principal.is_owner:
+        roles = {row.id: "analyst" for row in rows}
+    else:
+        roles = {
+            g.connection_id: g.db_role
+            for g in session.scalars(select(AccessGrant).where(
+                AccessGrant.person_id == principal.person_id,
+                AccessGrant.revoked_at.is_(None)))
+        }
+    return [connection_item(session, row, roles[row.id])
+            for row in rows if row.id in roles]
 
 
-@router_api.post("", response_model=schemas.ConnectionResult)
+@router_api.post("", response_model=schemas.RegisterResult)
 def register(body: schemas.RegisterConnection, principal: OwnerDep,
              session: SessionDep, engines: EnginesDep,
-             settings: SettingsDep) -> schemas.ConnectionResult:
+             settings: SettingsDep) -> schemas.RegisterResult:
     checks: list[schemas.ConnectionCheck] = []
 
     def not_run(*names: str) -> None:
@@ -92,15 +120,13 @@ def register(body: schemas.RegisterConnection, principal: OwnerDep,
         audit_log.write(session, action=audit_log.Action.CONNECTION_REFUSED,
                         person_id=principal.person_id, org_id=principal.org_id,
                         target=body.host, detail={"reason": verdict.reason})
-        return schemas.ConnectionResult(
-            accepted=False, checks=checks, refused_because=verdict.reason
-        )
+        return schemas.RegisterResult(connection=None, checks=checks)
 
     # --- 2/3/4. TLS, a test query, and the account's privileges ------------
     # From parts, then pinned to the address check_host just judged.
     pinned = pin(external_url(
-        username=body.username, password=body.password,
-        host=body.host, port=body.port, database=body.database_name,
+        username=body.user, password=body.password,
+        host=body.host, port=body.port, database=body.database,
     ), verdict)
     checks.append(schemas.ConnectionCheck(
         check="tls", passed=True, detail="sslmode=require",
@@ -154,15 +180,11 @@ def register(body: schemas.RegisterConnection, principal: OwnerDep,
                     person_id=principal.person_id, org_id=principal.org_id,
                     target=body.host, detail={"reason": detail},
                 )
-                return schemas.ConnectionResult(
-                    accepted=False, checks=checks,
-                    refused_because=(
-                        "Supply a read-only account. SpeakQL will not connect "
-                        "with one that can write, even though it would never "
-                        "issue a write — the grant is the guarantee, not our "
-                        "good intentions."
-                    ),
-                )
+                # Refused: supply a read-only account. SpeakQL will not
+                # connect with one that can write, even though it would never
+                # issue a write -- the grant is the guarantee, not our good
+                # intentions. The failed check says so.
+                return schemas.RegisterResult(connection=None, checks=checks)
 
             checks.append(schemas.ConnectionCheck(
                 check="privileges", passed=True,
@@ -173,21 +195,20 @@ def register(body: schemas.RegisterConnection, principal: OwnerDep,
             check="query", passed=False, detail=_readable(exc),
         ))
         not_run("privileges")
-        return schemas.ConnectionResult(
-            accepted=False, checks=checks, refused_because=_readable(exc)
-        )
+        return schemas.RegisterResult(connection=None, checks=checks)
     finally:
         probe.dispose()
 
     # --- accepted -----------------------------------------------------------
     connection = Connection(
         org_id=principal.org_id, name=body.name, kind="external",
-        host=body.host, port=body.port, database_name=body.database_name,
+        host=body.host, port=body.port, database_name=body.database,
         # Only the two secrets are sealed; host, port and database are columns.
         # Encrypted at rest; decrypted only in db/tenant_engine.py, at the
         # moment an engine is built. Never returned by any endpoint.
-        secret_cipher=seal(settings.secret_key, json.dumps(
-            {"username": body.username, "password": body.password}
+        # Under ENCRYPTION_KEY, never SECRET_KEY (§13.1).
+        secret_cipher=seal(settings.encryption_key, json.dumps(
+            {"username": body.user, "password": body.password}
         )),
     )
     session.add(connection)
@@ -202,44 +223,29 @@ def register(body: schemas.RegisterConnection, principal: OwnerDep,
         engines.tenants.forget(connection.id)
         session.delete(connection)
         session.flush()
-        return schemas.ConnectionResult(
-            accepted=False, checks=checks,
-            refused_because=f"connected, but its tables could not be read: {_readable(exc)}",
-        )
+        checks.append(schemas.ConnectionCheck(
+            check="query", passed=False,
+            detail=f"connected, but its tables could not be read: {_readable(exc)}",
+        ))
+        return schemas.RegisterResult(connection=None, checks=checks)
 
     audit_log.write(session, action=audit_log.Action.CONNECTION_ADDED,
                     person_id=principal.person_id, org_id=principal.org_id,
                     target=body.name)
     session.flush()
 
-    return schemas.ConnectionResult(
-        accepted=True, checks=checks,
-        connection=schemas.ConnectionOut(
-            id=connection.id, name=connection.name, kind="external",
-            database_name=connection.database_name, host=connection.host,
-            created_at=connection.created_at,
-        ),
+    return schemas.RegisterResult(
+        connection=connection_item(session, connection, "analyst"),
+        checks=checks,
     )
 
 
-@router_api.post("/{connection_id}/reindex", response_model=dict)
-def reindex(connection_id: int, principal: OwnerDep, session: SessionDep,
-            engines: EnginesDep) -> dict:
-    connection = session.get(Connection, connection_id)
-    if connection is None or connection.org_id != principal.org_id:
-        raise Denied("no such database, or it is not yours")
-    # This connection's own engine -- the first version introspected one
-    # fixed warehouse here whatever connection was named.
-    try:
-        engine = engines.tenants.read(connection)
-    except ConnectionUnavailable as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    result = introspect(session, engine, connection_id,
-                        only_schemas=_schemas_for(connection))
-    return {"reindexed": connection.name, "summary": result.summary}
+# There is no reindex route (§13.4, §15.2 "Reindex"). A database whose
+# tables changed outside SpeakQL is reindexed from the command line with
+# `make reindex`, which runs scripts/reindex.py; an upload reindexes itself.
 
 
-def _schemas_for(connection) -> tuple[str, ...] | None:
+def schemas_for(connection) -> tuple[str, ...] | None:
     """An uploaded connection's tables live in its organisation's own schema
     inside a database every organisation's uploads share. Introspecting any
     wider would put another organisation's table names in this registry."""

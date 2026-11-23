@@ -43,16 +43,22 @@ class Mailer:
 
     # -- the two things this product sends ---------------------------------
 
-    def send_code(self, email: str, code: str, *, purpose: str) -> None:
-        """A sign-in code. Ten minutes, single use."""
+    def send_code(self, email: str, code: str, *, purpose: str,
+                  ttl_seconds: int = 600) -> None:
+        """A one-time code, single use (§3.5): ten minutes to finish signing
+        up, five to sign in. The mail says which, and how long it lasts."""
+        minutes = max(1, round(ttl_seconds / 60))
+        doing = "finish signing up" if purpose == "signup" else "sign in"
         body = (
             f"Your SpeakQL code is {code}\n\n"
-            f"It is valid for ten minutes and can be used once.\n"
-            f"Purpose: {purpose}\n\n"
+            f"Use it to {doing}. It is valid for {_in_words(minutes)} "
+            f"minute{'s' if minutes != 1 else ''} and can be used once.\n\n"
             "If you did not ask for this, ignore it — somebody typed your "
             "address by mistake. No account was created or changed."
         )
-        self._deliver(Message(email, "Your SpeakQL sign-in code", body))
+        subject = ("Your SpeakQL signup code" if purpose == "signup"
+                   else "Your SpeakQL sign-in code")
+        self._deliver(Message(email, subject, body))
         if self.env != "production":
             # The demo's front door. Deliberately loud, deliberately guarded.
             log.info("SIGN-IN CODE for %s is %s", email, code)
@@ -123,3 +129,9 @@ class Mailer:
     def _digest_due(self, owner_id: int) -> bool:
         last = self._last_digest.get(owner_id)
         return last is None or datetime.now(timezone.utc) - last >= DIGEST_WINDOW
+
+
+def _in_words(n: int) -> str:
+    words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 10: "ten",
+             15: "fifteen", 30: "thirty"}
+    return words.get(n, str(n))

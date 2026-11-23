@@ -14,7 +14,10 @@ What it proves:
     the member's OWN answers include their pending value, and nobody else's do
     approving a merge writes the real table
     a merge whose row moved underneath is refused as stale, not applied --
-        last-write-wins here would silently destroy somebody's edit
+        last-write-wins here would silently destroy somebody's edit -- and
+        "apply anyway" then decides it against the live value
+    an owner's undo writes a second correction back, and a cell that moved
+        since is answered 409 with its live value
     a viewer cannot correct anything
 
 It runs against harbor_dw, never the Northwind demo warehouse, and restores
@@ -31,6 +34,8 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+
+from tests.sse import outcome
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("META_DSN", "").startswith("postgresql"),
@@ -77,7 +82,7 @@ def stack():
         app.state.engines = engines
         app.state.sessions = SessionFactory(engines.meta)
         app.state.mailer = Mailer(env="test")
-        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_day=100,
+        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_org_hour=100,
                                         export_per_hour=100)
         app.state.llm = None
         app.state.generator = generator
@@ -254,13 +259,23 @@ def _auth(people, role: str) -> dict:
     return {"Authorization": f"Bearer {people['tokens'][role]}"}
 
 
-def _correct(stack, people, role: str, value: str) -> dict:
-    return stack.post("/api/rows/edit", headers=_auth(people, role), json={
+def _correct(stack, people, role: str, value: str):
+    return stack.post("/api/rows/correct", headers=_auth(people, role), json={
         "connection_id": people["ids"]["connection"],
-        "table_name": "shipments", "pk_column": "shipment_id",
-        "pk_value": str(SHIPMENT), "column_name": "units",
-        "after_value": value, "note": f"set by the {role} test",
+        "table": "shipments", "pk_column": "shipment_id",
+        "pk_value": SHIPMENT, "column": "units",
+        "value": value, "note": f"set by the {role} test",
     })
+
+
+def _open_merges(stack, people) -> list[dict]:
+    merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
+    return [m for m in merges if m["state"] == "open"]
+
+
+def _resolve(stack, people, merge_id: int, decision: str):
+    return stack.post(f"/api/merges/{merge_id}/resolve",
+                      headers=_auth(people, "owner"), json={"decision": decision})
 
 
 # ================================================================ owner =====
@@ -272,15 +287,21 @@ def test_an_owners_correction_lands_in_the_real_table(stack, people):
     body = response.json()
 
     assert response.status_code == 200, body
-    assert body["landed"] == "real_table"
-    assert body["edit_log_id"] is not None
+    assert body["mode"] == "applied"
+    assert body["edit_id"] is not None
+    assert body["row"]["units"] == 4242
+    assert body["recalculated"] is True
     assert _units(app, people["ids"]["connection"]) == 4242
 
     with app.state.sessions() as session:
         logged = session.execute(text(
             "SELECT after_value FROM edit_log WHERE id = :id"
-        ), {"id": body["edit_log_id"]}).scalar_one()
+        ), {"id": body["edit_id"]}).scalar_one()
+        mode = session.execute(text(
+            "SELECT mode FROM query_log WHERE org_id = :org ORDER BY id DESC LIMIT 1"
+        ), {"org": people["ids"]["org"]}).scalar_one()
     assert logged == "4242"
+    assert mode == "correct", "a correction is logged with mode = 'correct' (§12.1)"
 
 
 def test_a_viewer_cannot_correct_anything(stack, people):
@@ -298,8 +319,9 @@ def test_a_members_correction_does_not_touch_the_real_table(stack, people):
     body = response.json()
 
     assert response.status_code == 200, body
-    assert body["landed"] == "overlay"
-    assert body["merge_request_id"] is not None
+    assert body["mode"] == "pending"
+    assert body["merge_id"] is not None
+    assert body["row"]["units"] == "777", "the member is shown their own value"
     assert _units(app, people["ids"]["connection"]) == before, \
         "a member's correction reached the real table"
 
@@ -315,27 +337,27 @@ def test_the_member_sees_their_own_pending_value_and_nobody_else_does(stack, peo
     stack.generator.sql = (
         f"SELECT units FROM public.shipments WHERE shipment_id = {SHIPMENT}")
     body = {"question": f"How many units were on shipment {SHIPMENT}?",
-            "connection_id": people["ids"]["connection"]}
+            "connection_id": people["ids"]["connection"], "persona": "workbench"}
 
-    member = stack.post("/api/ask", headers=_auth(people, "member"), json=body).json()
-    owner = stack.post("/api/ask", headers=_auth(people, "owner"), json=body).json()
+    member = outcome(stack.post("/api/ask", headers=_auth(people, "member"), json=body))
+    owner = outcome(stack.post("/api/ask", headers=_auth(people, "owner"), json=body))
 
-    assert member.get("rows") == [[777]], member
-    assert owner.get("rows") == [[4242]], owner
-    assert member["includes_pending_edit"] is True
-    assert owner["includes_pending_edit"] is False
+    assert member.get("rows") == [{"units": 777}], member
+    assert owner.get("rows") == [{"units": 4242}], owner
+    assert member["seal"]["used_pending"] is True
+    assert owner["seal"]["used_pending"] is False
 
 
 def test_approving_the_merge_writes_the_real_table(stack, people):
     from app.main import app  # noqa: PLC0415
 
-    merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
-    open_merges = [m for m in merges if m["state"] == "open"]
+    open_merges = _open_merges(stack, people)
     assert open_merges, "the member's correction raised no merge request"
+    item = open_merges[0]
+    assert item["row_key"] == f"shipment_id={SHIPMENT}"
+    assert (item["proposed"], item["live"]) == ("777", "4242")
 
-    decided = stack.post(f"/api/merges/{open_merges[0]['id']}",
-                         headers=_auth(people, "owner"),
-                         json={"decision": "approve"})
+    decided = _resolve(stack, people, item["id"], "approve")
     assert decided.status_code == 200, decided.text
     assert decided.json()["state"] == "merged"
     assert _units(app, people["ids"]["connection"]) == 777
@@ -345,21 +367,88 @@ def test_approving_the_merge_writes_the_real_table(stack, people):
 
 def test_a_merge_whose_row_moved_is_refused_not_applied(stack, people):
     """Last-write-wins here would silently destroy the owner's change. The
-    merge is refused, marked stale, and the owner is shown all three values."""
+    merge is refused with 409 and the live value, marked stale, and the owner
+    is shown all three values."""
     from app.main import app  # noqa: PLC0415
 
     _correct(stack, people, "member", "555")          # member proposes 555
     _correct(stack, people, "owner", "888")           # owner changes it first
 
-    merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
-    open_merges = [m for m in merges if m["state"] == "open"]
+    open_merges = _open_merges(stack, people)
     assert open_merges
+    decided = _resolve(stack, people, open_merges[0]["id"], "approve")
 
-    decided = stack.post(f"/api/merges/{open_merges[0]['id']}",
-                         headers=_auth(people, "owner"),
-                         json={"decision": "approve"})
-    body = decided.json()
-
-    assert body["state"] == "stale", body
+    assert decided.status_code == 409, decided.text
+    error = decided.json()["error"]
+    assert error["code"] == "stale"
+    assert error["live_value"] == "888"
     assert _units(app, people["ids"]["connection"]) == 888, \
         "a stale merge overwrote the owner's value"
+
+    merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
+    stale = next(m for m in merges if m["id"] == open_merges[0]["id"])
+    assert stale["state"] == "stale"
+    assert (stale["proposed"], stale["live"]) == ("555", "888")
+
+
+def test_apply_anyway_decides_a_stale_request_against_the_live_value(stack, people):
+    """§10.5: allowed only on a stale request. A new request is raised
+    against what the row says now and approved in the owner's name."""
+    from app.main import app  # noqa: PLC0415
+
+    merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
+    stale = next(m for m in merges if m["state"] == "stale")
+    applied = _resolve(stack, people, stale["id"], "apply_anyway")
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["state"] == "merged"
+    assert _units(app, people["ids"]["connection"]) == 555
+
+    # Not on an open request: there it is simply "approve".
+    _correct(stack, people, "member", "556")
+    open_one = _open_merges(stack, people)[0]
+    assert _resolve(stack, people, open_one["id"], "apply_anyway").status_code == 400
+    assert _resolve(stack, people, open_one["id"], "reject").json()["state"] == "rejected"
+
+
+# ================================================================= undo =====
+
+def test_an_owners_undo_writes_a_second_correction_back(stack, people):
+    """§10.5, §12.4: append-only -- both rows stay, the second pointing at
+    the first."""
+    from app.main import app  # noqa: PLC0415
+
+    before = _units(app, people["ids"]["connection"])
+    first = _correct(stack, people, "owner", "1234").json()
+    undone = stack.post("/api/rows/undo", headers=_auth(people, "owner"),
+                        json={"edit_id": first["edit_id"], "note": "typo"})
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["row"]["units"] == before
+    assert _units(app, people["ids"]["connection"]) == before
+
+    with app.state.sessions() as session:
+        undo_of = session.execute(text(
+            "SELECT undo_of FROM edit_log WHERE id = :id"),
+            {"id": undone.json()["edit_id"]}).scalar_one()
+    assert undo_of == first["edit_id"]
+
+
+def test_an_undo_after_the_cell_moved_is_409_and_writes_nothing(stack, people):
+    from app.main import app  # noqa: PLC0415
+
+    first = _correct(stack, people, "owner", "2000").json()
+    _correct(stack, people, "owner", "2001")
+    refused = stack.post("/api/rows/undo", headers=_auth(people, "owner"),
+                         json={"edit_id": first["edit_id"]})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["live_value"] == "2001"
+    assert _units(app, people["ids"]["connection"]) == 2001
+
+
+def test_only_an_owner_undoes_and_only_their_own(stack, people):
+    member_edit = _correct(stack, people, "member", "3000").json()
+    assert stack.post("/api/rows/undo", headers=_auth(people, "member"),
+                      json={"edit_id": 1}).status_code == 403
+    # A merge request id is not an edit the owner wrote.
+    assert stack.post("/api/rows/undo", headers=_auth(people, "owner"),
+                      json={"edit_id": 10**9}).status_code == 403
+    _resolve(stack, people, member_edit["merge_id"], "reject")

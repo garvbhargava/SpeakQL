@@ -33,6 +33,7 @@ DIALECT = "postgres"
 
 class EditRefusal(str, Enum):
     NOT_EDITABLE = "that table is not on the editable list"
+    READ_ONLY = "the owner has marked that table read-only"
     NO_PRIMARY_KEY = "that table has no primary key, so a change cannot be pinned to one row"
     WRONG_KEY_COLUMN = "the change is not scoped by the table's primary key"
     PK_NOT_EDITABLE = "a primary key cannot be edited"
@@ -80,12 +81,16 @@ class EditContext:
 
     `editable` maps 'schema.table' -> primary key column.
     `columns` maps 'schema.table' -> {column: data_type}.
+    `read_only` holds the 'schema.table' names an owner has marked read-only
+    (POST /api/org/tables/readonly, §10.2). They keep their key in
+    `editable`, so the refusal can say which rule fired.
     """
 
     editable: dict[str, str]
     columns: dict[str, dict[str, str]]
     is_owner: bool
     db_role: str | None  # analyst | viewer | None
+    read_only: frozenset[str] = frozenset()
 
 
 _NUMERIC = {"integer", "bigint", "smallint", "numeric", "real", "double precision"}
@@ -109,6 +114,10 @@ def validate_edit(req: EditRequest, ctx: EditContext) -> EditVerdict:
     pk = ctx.editable.get(req.qualified)
     if pk is None:
         return EditVerdict(False, EditRefusal.NOT_EDITABLE, req.qualified)
+    # An owner's mark binds the owner too: it is how they close a table to
+    # everyone, themselves included, until they open it again.
+    if req.qualified in ctx.read_only:
+        return EditVerdict(False, EditRefusal.READ_ONLY, req.qualified)
     if not pk:
         return EditVerdict(False, EditRefusal.NO_PRIMARY_KEY, req.qualified)
 

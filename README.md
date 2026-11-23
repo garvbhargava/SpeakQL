@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-257%20passing-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-404%20passing-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -625,7 +625,7 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**257 tests.** 194 of them run anywhere, without a database:
+**404 tests.** 326 of them run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
@@ -634,9 +634,10 @@ make test-privileges    # the Postgres assertions, against the live database
 | `test_isolation.py` | Per-connection routing, the `current_database()` refusal, host pinning, the password-moves-the-host bug, credential sealing, the superuser refusal, the overlay rewrite |
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
 | `test_models.py` | The seams around the two models: the input format both training and serving must agree on, ranking and cutoff, the confidence the router routes on, and that a missing checkpoint degrades instead of failing |
-| `test_api.py` | The real app end to end: sign-in, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, layer 1 |
+| `test_api.py` | The real app end to end: signup and sign-in, codes kept hashed in the database and surviving a restart, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, the §10.7 error envelope, the answer stream (twelve stages, one outcome, `done`), layer 1 and layer 2 blocks, the incomplete count, one clarification and its resumption, threads, grants by id, read-only tables, undo and its 409 |
+| `test_contract.py` | Exactly the §10 routes are served, with exactly the §10 request and response fields and the §10.6 stream events; voice and export are absent until step 6; no shape has a field for SQL |
 
-And **63 that only Postgres can answer**, run in the container — the privilege
+And **78 that only Postgres can answer**, run in the container — the privilege
 assertions below, the seed's guarantees on the live warehouses, plus three
 suites that SQLite cannot host at all (the
 overlay lives in a *schema*, uploads create schemas, and neither exists in
@@ -644,9 +645,10 @@ SQLite):
 
 | Suite | Covers |
 |---|---|
-| `test_corrections.py` | An owner's correction lands in the real table; a member's does not; the same query returns the member's pending value to them and the real one to everyone else; approving writes it; a merge whose row moved is refused as stale |
-| `test_ingestion.py` | Plan creates nothing; load creates, loads and reindexes in one step; commas and dd/mm/yyyy are coerced; another organisation sees neither the table nor its rows |
-| `test_permissions.py` | The two-axis matrix: what a viewer may read, that a viewer and Readout never receive the SQL, that the persona header grants nothing, and that only an owner administers |
+| `test_corrections.py` | An owner's correction lands in the real table; a member's does not; the same query returns the member's pending value to them and the real one to everyone else; approving writes it; a merge whose row moved is refused as stale with 409 and the live value, and "apply anyway" then decides it; an owner's undo writes a second row back, and an undo after the cell moved is 409 |
+| `test_ingestion.py` | Preview creates nothing; an upload creates, loads and reindexes in one step; commas and dd/mm/yyyy are coerced; another organisation sees neither the table nor its rows |
+| `test_permissions.py` | The two-axis matrix: what a viewer may read, that nobody receives the SQL in either persona while query_log keeps it, that both personas get the same rows, that asking for Workbench grants a viewer nothing, and that only an owner administers |
+| `test_no_sql.py` | A stub writes statements carrying a sentinel; every route, for every role and both personas, through every path that holds a statement, is searched for it, and query_log is checked to have it |
 | `test_seed.py` | Every seed guarantee on both warehouses, the headline numbers asked again in plain SQL, and the demo's correction of 84120 made and rolled back. Its 11 generator checks (the same run date gives the same data; later run dates keep every guarantee) need no database |
 
 ### The privilege assertions

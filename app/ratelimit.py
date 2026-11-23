@@ -1,14 +1,17 @@
-"""Rate limits (Backend Plan §7.4).
+"""Rate limits (§10.8).
 
 One module, and **every limit is a configuration value rather than a
 literal** — so tightening one during a demo is an environment change, not a
 deployment.
 
-Three paths are limited, and they are the three that cost something real:
+The paths that cost something real, with the §10.8 ceilings:
 
-    ask      every question runs the local model and may escalate to a billed one
-    upload   disk, and an index rebuild
-    export   a second full read of the result
+    ask      60 per person and 600 per organisation an hour: every question
+             runs the local model and may escalate to Gemma
+    upload   20 per organisation an hour: disk, and an index rebuild
+    export   30 per person an hour: a second full read of the result
+    correct  120 per person an hour, shared by POST /api/rows/correct and
+             /api/rows/undo: each one is a write
 
 Sign-in has two more (§7.3), keyed by address and by client IP rather than by
 account, because the person asking for a code does not have an account yet:
@@ -33,10 +36,16 @@ from enum import Enum
 
 class Limited(Enum):
     ASK = "ask"
+    ASK_ORG = "ask, across the organisation"
     UPLOAD = "upload"
     EXPORT = "export"
+    CORRECT = "correct"
     CODE_PER_ADDRESS = "sign-in codes for this address"
     CODE_PER_IP = "sign-in codes from this network"
+    # One code per address per cooldown (OTP_RESEND_COOLDOWN_SECONDS, §3.5).
+    # Kept for every address asked about, with an account or without, so the
+    # answer never tells a caller which addresses have one.
+    CODE_RESEND = "a new code for this address"
 
 
 @dataclass
@@ -73,15 +82,20 @@ class RateLimiter:
     call site.
     """
 
-    def __init__(self, *, ask_per_hour: int, upload_per_day: int,
-                 export_per_hour: int, codes_per_address_hour: int = 10,
-                 codes_per_ip_hour: int = 30) -> None:
+    def __init__(self, *, ask_per_hour: int = 60, ask_per_org_hour: int = 600,
+                 upload_per_org_hour: int = 20, export_per_hour: int = 30,
+                 correct_per_hour: int = 120, codes_per_address_hour: int = 10,
+                 codes_per_ip_hour: int = 30,
+                 resend_cooldown_seconds: int = 60) -> None:
         self._limits = {
             Limited.ASK: (ask_per_hour, 3600, "hour"),
-            Limited.UPLOAD: (upload_per_day, 86400, "day"),
+            Limited.ASK_ORG: (ask_per_org_hour, 3600, "hour"),
+            Limited.UPLOAD: (upload_per_org_hour, 3600, "hour"),
             Limited.EXPORT: (export_per_hour, 3600, "hour"),
+            Limited.CORRECT: (correct_per_hour, 3600, "hour"),
             Limited.CODE_PER_ADDRESS: (codes_per_address_hour, 3600, "hour"),
             Limited.CODE_PER_IP: (codes_per_ip_hour, 3600, "hour"),
+            Limited.CODE_RESEND: (1, resend_cooldown_seconds, "minute"),
         }
         self._buckets: dict[tuple[Hashable, Limited], _Bucket] = {}
         self._lock = threading.Lock()
@@ -119,6 +133,38 @@ class RateLimiter:
                 limit=limit,
                 window=label,
             )
+
+    def check_all(self, *checks: tuple[Hashable, Limited]) -> Decision:
+        """Several limits at once -- ask is per person AND per organisation.
+
+        All are tested under one lock and a slot is consumed in each only if
+        every one allows it, so a request refused by the organisation's
+        ceiling does not also use up one of the person's own.
+        """
+        now = time.time()
+        with self._lock:
+            refusals: list[Decision] = []
+            for key, what in checks:
+                limit, window, label = self._limits[what]
+                bucket = self._buckets.setdefault((key, what), _Bucket())
+                bucket.hits = [t for t in bucket.hits if t > now - window]
+                if len(bucket.hits) >= limit:
+                    refusals.append(Decision(
+                        allowed=False, remaining=0,
+                        retry_after_seconds=int(min(bucket.hits) + window - now) + 1,
+                        limit=limit, window=label,
+                    ))
+            if refusals:
+                # The longest wait: retrying before it would be refused again.
+                return max(refusals, key=lambda d: d.retry_after_seconds)
+            remaining = None
+            for key, what in checks:
+                limit, _, label = self._limits[what]
+                bucket = self._buckets[(key, what)]
+                bucket.hits.append(now)
+                left = limit - len(bucket.hits)
+                remaining = left if remaining is None else min(remaining, left)
+            return Decision(allowed=True, remaining=remaining or 0)
 
     def peek(self, person_id: Hashable, what: Limited) -> int:
         """How many remain, without consuming one."""

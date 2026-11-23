@@ -21,10 +21,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from fastapi import HTTPException, status
+from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.errors import ApiError
 from db.entities import AccessGrant, Connection, Person, SchemaColumn
 
 
@@ -33,7 +34,8 @@ class Action(str, Enum):
 
     READ_PUBLIC_TABLE = "read a table flagged is_public"
     READ_ANY_TABLE = "read any other table"
-    SEE_GENERATED_SQL = "see the generated SQL"
+    # There is no "see the generated SQL" action. Since v6.1 nobody receives
+    # it, in either persona (§3.6, §10.6): it is kept in query_log only.
     CORRECT_VALUE = "correct a value"
     WRITE_REAL_TABLE = "have that correction land in the real table immediately"
     APPROVE_MERGE = "approve someone else's correction"
@@ -60,21 +62,37 @@ class Principal:
         return self.state == "active"
 
 
-class Denied(HTTPException):
+@dataclass(frozen=True)
+class RefusedObject:
+    """What a refused object check reached for, for its audit row (§12.4)."""
+
+    person_id: int
+    org_id: int
+    object_type: str      # connection | thread | message | merge | edit | ...
+    identifier: str
+
+
+class Denied(ApiError):
     """403 with a reason the interface can name.
 
     Deliberately identical for 'you may not' and 'it does not exist' -- see
     object_access.py. A different status for the two would let somebody map
     the system by iterating identifiers.
+
+    `refused` is set when an identifier in the request was checked and
+    refused. The exception handler in app/main.py then writes one audit row
+    for it, in a session of its own: this request's session rolls back when
+    the exception propagates, and the row would go with it.
     """
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(status.HTTP_403_FORBIDDEN, detail=reason)
+    def __init__(self, reason: str, *, refused: RefusedObject | None = None) -> None:
+        super().__init__(status.HTTP_403_FORBIDDEN, reason, code="forbidden")
+        self.refused = refused
 
 
-class Unauthenticated(HTTPException):
+class Unauthenticated(ApiError):
     def __init__(self, reason: str = "not signed in") -> None:
-        super().__init__(status.HTTP_401_UNAUTHORIZED, detail=reason)
+        super().__init__(status.HTTP_401_UNAUTHORIZED, reason, code="unauthenticated")
 
 
 # --------------------------------------------------------- question 1-2 ----
@@ -117,10 +135,12 @@ def resolve_connection(
     that a connection id in a request body is theirs to name.
     """
     connection = session.get(Connection, connection_id)
+    refused = RefusedObject(principal.person_id, principal.org_id,
+                            "connection", str(connection_id))
 
     # Same refusal for 'not yours' and 'does not exist'.
     if connection is None or connection.org_id != principal.org_id:
-        raise Denied("no such database, or it is not yours")
+        raise Denied("no such database, or it is not yours", refused=refused)
 
     # An owner implicitly holds analyst on every database in their
     # organisation. This is a single check, here, and not a special case
@@ -136,7 +156,7 @@ def resolve_connection(
         )
     )
     if grant is None:
-        raise Denied("no such database, or it is not yours")
+        raise Denied("no such database, or it is not yours", refused=refused)
 
     return GrantedConnection(connection, grant.db_role)
 
@@ -167,17 +187,6 @@ def require(action: Action, principal: Principal, granted: GrantedConnection | N
             raise Denied("a viewer may only read tables marked public")
         return
 
-    if action is Action.SEE_GENERATED_SQL:
-        # Two conditions, and both matter. The persona is a display choice;
-        # the grant is a permission. A viewer never sees SQL whatever their
-        # persona says, and the server strips it rather than the frontend
-        # hiding it.
-        if not granted.is_analyst:
-            raise Denied("a viewer does not receive generated SQL")
-        if principal.persona != "workbench":
-            raise Denied("SQL is not included in Readout")
-        return
-
     if action is Action.WRITE_REAL_TABLE:
         if not principal.is_owner:
             raise Denied("a member's correction is proposed, not written directly")
@@ -186,9 +195,29 @@ def require(action: Action, principal: Principal, granted: GrantedConnection | N
     raise Denied(f"unrecognised action: {action}")
 
 
-def may_see_sql(principal: Principal, granted: GrantedConnection) -> bool:
-    """Non-raising form, for shaping a response rather than gating a route."""
-    return granted.is_analyst and principal.persona == "workbench"
+def persona_for(granted: GrantedConnection, asked: str) -> str:
+    """The persona an answer is shaped for (§3.6).
+
+    Persona changes what is shown, never what may run. A viewer grant is
+    Readout and cannot change, so a viewer asking for Workbench is quietly
+    given Readout rather than refused.
+    """
+    if granted.is_viewer:
+        return "readout"
+    return asked if asked in ("workbench", "readout") else "workbench"
+
+
+def default_persona(session: Session, principal: Principal) -> str:
+    """Workbench for an owner or anyone holding an analyst grant, Readout
+    for someone who only holds viewer grants (§3.6 "Default for")."""
+    if principal.is_owner:
+        return "workbench"
+    analyst = session.scalar(select(AccessGrant.id).where(
+        AccessGrant.person_id == principal.person_id,
+        AccessGrant.revoked_at.is_(None),
+        AccessGrant.db_role == "analyst",
+    ).limit(1))
+    return "workbench" if analyst is not None else "readout"
 
 
 # ---------------------------------------------- what the validator needs ----

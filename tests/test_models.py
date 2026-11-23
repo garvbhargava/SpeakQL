@@ -308,3 +308,38 @@ def test_a_confident_local_answer_never_calls_the_fallback():
     assert result.route is Route.LOCAL
     assert result.generator == "codet5-small"
     assert not called, "the fallback ran for an answer that was already good"
+
+
+def test_a_fallback_that_declines_is_a_refusal():
+    """Decision 8 (step 3): Gemma saying CANNOT_ANSWER is an honest refusal.
+    It used to be read as "the fallback was unreachable", which kept an
+    uncertain local answer or reported the local SQL as blocked."""
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT region_name FROM public.regions", 0.2,
+                                   "codet5-small"),
+                   fallback=_Writes("", 0.0, "gemma3:4b"),
+                   threshold=0.55)
+    assert result.route is Route.CANNOT_ANSWER
+    assert not result.ok
+
+
+def test_no_valid_local_sql_and_no_fallback_is_unavailable_not_blocked():
+    """§4.1 step 8: Gemma down and no valid local SQL is stated as such --
+    the validator is not the part of the system that stopped it."""
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT * FROM other_tenant.payroll", 0.9,
+                                   "codet5-small"),
+                   fallback=_Refuses(),
+                   threshold=0.55)
+    assert result.route is Route.UNAVAILABLE
+    assert "unreachable" in result.note
+
+
+def test_a_valid_but_uncertain_local_answer_stands_when_the_fallback_is_down():
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT region_name FROM public.regions", 0.2,
+                                   "codet5-small"),
+                   fallback=_Refuses(),
+                   threshold=0.55)
+    assert result.route is Route.LOCAL
+    assert result.generator == "codet5-small"

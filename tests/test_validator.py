@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import pytest
 
-from core.validator import Permitted, Refusal, enforce_limit, validate
+from core.validator import (
+    Permitted, Refusal, enforce_limit, null_companion, validate,
+)
 
 PERMITTED = Permitted(
     tables=frozenset({
@@ -212,3 +214,60 @@ def test_validator_never_raises(sql):
     a 500 on a path whose entire job is refusing safely."""
     verdict = validate(sql, PERMITTED)  # type: ignore[arg-type]
     assert verdict.allowed in (True, False)
+
+
+# ====================================================== statement kind ======
+# §10.6 (v6.1): a blocked answer names WHAT was refused -- "DELETE" -- never
+# the statement. The kind comes from the parsed tree, not from matching text.
+
+@pytest.mark.parametrize("sql,kind", [
+    ("DELETE FROM orders", "DELETE"),
+    ("delete from orders where 1=1", "DELETE"),
+    ("UPDATE orders SET amount = 0", "UPDATE"),
+    ("INSERT INTO orders (order_id) VALUES (1)", "INSERT"),
+    ("DROP TABLE orders", "DROP"),
+    ("TRUNCATE orders", "TRUNCATE"),
+    ("SELECT 1 FROM orders; DROP TABLE orders", "SELECT + DROP"),
+    ("WITH gone AS (DELETE FROM orders RETURNING *) SELECT * FROM gone", "DELETE"),
+    ("SELECT * FROM pg_catalog.pg_user", "SELECT"),
+    ("SELECT * INTO copy FROM orders", "SELECT INTO"),
+])
+def test_a_refusal_names_the_kind_of_statement(sql, kind):
+    verdict = validate(sql, PERMITTED)
+    assert not verdict.allowed
+    assert verdict.statement_kind == kind
+    assert sql not in (verdict.statement_kind or "")
+
+
+def test_unparseable_text_has_no_kind():
+    assert validate("this is not sql at all ((", PERMITTED).statement_kind is None
+
+
+# ========================================================== incomplete ======
+
+def test_the_companion_counts_the_rows_an_aggregate_skipped():
+    built = null_companion(
+        "SELECT r.region_name, SUM(o.amount) AS total FROM orders o "
+        "JOIN customers c ON c.customer_id = o.customer_id "
+        "JOIN regions r ON r.region_id = c.region_id "
+        "WHERE o.order_date >= '2025-01-01' GROUP BY r.region_name "
+        "ORDER BY total DESC LIMIT 3")
+    assert built is not None
+    companion, column = built
+    assert column == "orders.amount"
+    assert "GROUP BY" not in companion and "LIMIT" not in companion
+    assert "o.amount IS NULL" in companion
+    assert "o.order_date >= '2025-01-01'" in companion
+    # It is an ordinary statement, checked by the same validator.
+    assert validate(companion, PERMITTED).allowed
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM orders",                  # counts rows, skips nothing
+    "SELECT SUM(amount - 1) FROM orders",           # an expression, not a column
+    "SELECT order_id FROM orders",                  # no aggregate
+    "SELECT MIN(amount), MAX(amount) FROM orders",  # two of them
+    "SELECT sku FROM products UNION SELECT name FROM customers",
+])
+def test_no_companion_when_there_is_no_single_column_aggregate(sql):
+    assert null_companion(sql) is None

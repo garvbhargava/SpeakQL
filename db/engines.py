@@ -107,7 +107,7 @@ class Engines:
             engine.dispose()
 
     def check(self) -> dict[str, str]:
-        """Ping each role. Used by /health -- see main.py."""
+        """Ping each role. Used by /api/health -- see main.py."""
         out: dict[str, str] = {}
         for name, engine in (
             ("meta", self.meta),

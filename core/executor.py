@@ -173,7 +173,9 @@ def execute(
         # If this ever fires, something above the executor rewrote a statement
         # after it was approved. That is a bug worth a loud log line.
         log.error("post-validation refusal, statement was altered: %s", recheck.reason)
-        raise ExecutionError(f"refused at execution: {recheck.reason}")
+        # A fixed sentence: the reason can quote the statement (§10.6).
+        raise ExecutionError("refused at execution: the query did not pass the "
+                             "safety check a second time")
 
     # The overlay is applied AFTER validation, by this module, and only ever
     # the caller's own -- so a statement naming member_edits directly is

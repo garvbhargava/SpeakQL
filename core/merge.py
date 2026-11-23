@@ -186,8 +186,10 @@ def reject(meta: Session, merge: MergeRequest, *, decided_by: int, org_id: int,
 
     It is removed from their copy, and the real table never changed. A
     rejection with no explanation is how people stop reporting problems.
+    A stale request can be rejected too: it is how an owner who has seen
+    all three values closes it without applying anything.
     """
-    if merge.state != "open":
+    if merge.state not in ("open", "stale"):
         return MergeResult(MergeOutcome.NOT_FOUND,
                            f"this request is already {merge.state}")
 

@@ -1,7 +1,9 @@
-"""Organisation, people and access (Backend Plan §7.5, §8).
+"""Organisation, people and access (§3, §10.2).
 
 Owner-only, all of it. The finer checks still run inside each route; the
-dependency is the cheap gate at the door.
+dependency is the cheap gate at the door. Every identifier in a path or a
+body is checked against the caller's organisation before it is used, with
+the same refusal for "not yours" and "does not exist".
 """
 
 from __future__ import annotations
@@ -9,14 +11,20 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from sqlalchemy import func, select
 
 from api import schemas
-from app.deps import MailerDep, OwnerDep, PrincipalDep, SessionDep, SettingsDep
-from app.rbac import Denied
+from app.deps import MailerDep, OwnerDep, SessionDep, SettingsDep
+from app.errors import ApiError
+from app.object_access import resolve_grant, resolve_person
+from app.rbac import Denied, RefusedObject, resolve_connection
 from auth import invitations
-from db.entities import AccessGrant, Connection, Invitation, Organisation, Person
+from auth.routes import grants_of, org_out, person_out
+from db.entities import (
+    AccessGrant, Connection, EditableTable, Invitation, MemberEdit,
+    MergeRequest, Organisation, Person, SchemaColumn,
+)
 from logs import audit_log
 
 log = logging.getLogger("speakql.org")
@@ -24,61 +32,51 @@ log = logging.getLogger("speakql.org")
 router_api = APIRouter(prefix="/api/org", tags=["organisation"])
 
 
-@router_api.get("", response_model=schemas.OrganisationOut)
-def get_org(principal: PrincipalDep, session: SessionDep) -> schemas.OrganisationOut:
+@router_api.get("", response_model=schemas.OrgSummary)
+def get_org(principal: OwnerDep, session: SessionDep) -> schemas.OrgSummary:
     org = session.get(Organisation, principal.org_id)
     if org is None:
         raise Denied("no such organisation")
-    return _org_out(session, org)
+    people = session.scalar(select(func.count()).select_from(Person)
+                            .where(Person.org_id == org.id)) or 0
+    databases = session.scalar(select(func.count()).select_from(Connection)
+                               .where(Connection.org_id == org.id)) or 0
+    open_merges = session.scalar(
+        select(func.count()).select_from(MergeRequest)
+        .join(MemberEdit, MemberEdit.id == MergeRequest.member_edit_id)
+        .join(Connection, Connection.id == MemberEdit.connection_id)
+        .where(Connection.org_id == org.id, MergeRequest.state == "open")
+    ) or 0
+    return schemas.OrgSummary(organisation=org_out(org), database_count=databases,
+                              people_count=people, open_merges=open_merges)
 
 
-@router_api.get("/people", response_model=list[schemas.PersonOut])
-def list_people(principal: OwnerDep, session: SessionDep) -> list[schemas.PersonOut]:
+@router_api.get("/people", response_model=list[schemas.PersonRow])
+def list_people(principal: OwnerDep, session: SessionDep) -> list[schemas.PersonRow]:
     """Scoped by the query, not filtered afterwards.
 
     A WHERE clause cannot leak a row a serialiser forgot to drop.
     """
     people = session.scalars(
         select(Person).where(Person.org_id == principal.org_id)
-        .order_by(Person.created_at.asc())
+        .order_by(Person.created_at.asc(), Person.id.asc())
     ).all()
-
-    connections = {
-        c.id: c.name
-        for c in session.scalars(
-            select(Connection).where(Connection.org_id == principal.org_id)
-        )
-    }
-
-    out: list[schemas.PersonOut] = []
-    for person in people:
-        grants = session.scalars(
-            select(AccessGrant).where(
-                AccessGrant.person_id == person.id,
-                AccessGrant.revoked_at.is_(None),
-            )
-        ).all()
-        out.append(schemas.PersonOut(
-            id=person.id, email=person.email,
+    return [
+        schemas.PersonRow(
+            person=person_out(person),
             product_role=person.product_role,  # type: ignore[arg-type]
             state=person.state,
-            grants=[
-                schemas.GrantOut(
-                    connection_id=g.connection_id,
-                    connection_name=connections.get(g.connection_id, "?"),
-                    db_role=g.db_role,  # type: ignore[arg-type]
-                )
-                for g in grants if g.connection_id in connections
-            ],
-        ))
-    return out
+            grants=grants_of(session, person),
+        )
+        for person in people
+    ]
 
 
-@router_api.post("/invite", response_model=schemas.PersonOut,
+@router_api.post("/invitations", response_model=schemas.InvitationOut,
                  status_code=status.HTTP_201_CREATED)
-def invite(body: schemas.InvitePerson, principal: OwnerDep,
+def invite(body: schemas.InvitationIn, principal: OwnerDep,
            session: SessionDep, settings: SettingsDep,
-           mailer: MailerDep) -> schemas.PersonOut:
+           mailer: MailerDep) -> schemas.InvitationOut:
     """Single-use, expiring, and it fixes the role and the grants.
 
     All three matter. A token that could be redeemed twice makes two accounts;
@@ -93,31 +91,29 @@ def invite(body: schemas.InvitePerson, principal: OwnerDep,
 
     email = body.email.strip().lower()
     if session.scalar(select(Person).where(func.lower(Person.email) == email)):
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            "that address already has an account")
+        raise ApiError(status.HTTP_400_BAD_REQUEST,
+                       "that address already has an account",
+                       code="already_registered")
 
     # Verify every connection in the grant list belongs to this organisation
     # before writing any of them -- a grant to another tenant's database would
     # be the worst possible thing to create here.
     for grant in body.grants:
-        connection = session.get(Connection, grant.connection_id)
-        if connection is None or connection.org_id != principal.org_id:
-            raise Denied("no such database, or it is not yours")
+        resolve_connection(session, principal, grant.connection_id)
 
     raw_token, token_hash = invitations.new_token()
+    expires = (dt.datetime.now(dt.timezone.utc)
+               + dt.timedelta(hours=settings.invite_ttl_hours))
     invitation = Invitation(
-        org_id=org.id,
-        email=email,
-        token_hash=token_hash,
-        product_role=body.product_role,
+        org_id=org.id, email=email, token_hash=token_hash,
+        product_role="member",
         grants_json=[g.model_dump() for g in body.grants],
-        expires_at=(dt.datetime.now(dt.timezone.utc)
-                    + dt.timedelta(hours=settings.invite_ttl_hours)),
+        expires_at=expires,
     )
     session.add(invitation)
 
-    person = Person(email=email, org_id=org.id,
-                    product_role=body.product_role, state="pending")
+    person = Person(email=email, org_id=org.id, product_role="member",
+                    state="pending")
     session.add(person)
     session.flush()
 
@@ -133,114 +129,152 @@ def invite(body: schemas.InvitePerson, principal: OwnerDep,
 
     mailer.send_invitation(email, org.name, raw_token)
 
-    return schemas.PersonOut(
-        id=person.id, email=person.email,
-        product_role=person.product_role,  # type: ignore[arg-type]
-        state=person.state, grants=[],
+    return schemas.InvitationOut(
+        invitation=schemas.InvitationRef(id=invitation.id, email=email,
+                                         grants=list(body.grants)),
+        expires_at=expires,
     )
 
 
-@router_api.post("/people/{person_id}/approve", response_model=schemas.PersonOut)
+@router_api.post("/people/{person_id}/approve", response_model=schemas.ApproveOut)
 def approve(person_id: int, principal: OwnerDep,
-            session: SessionDep) -> schemas.PersonOut:
+            session: SessionDep) -> schemas.ApproveOut:
     """The owner decides who is in their company.
 
     The domain decides which company somebody may join; it does not decide
     that they may. Those are different questions and this is the second one.
+    Approving someone already active changes nothing.
     """
-    person = session.get(Person, person_id)
-    if person is None or person.org_id != principal.org_id:
-        raise Denied("no such person, or they are not in your organisation")
-    if person.state == "active":
-        return _person_out(person)
-
-    person.state = "active"
-    audit_log.write(session, action=audit_log.Action.PERSON_APPROVED,
-                    person_id=principal.person_id, org_id=principal.org_id,
-                    target=person.email)
-    session.flush()
-    return _person_out(person)
+    person = resolve_person(session, principal, person_id)
+    if person.state != "active":
+        person.state = "active"
+        audit_log.write(session, action=audit_log.Action.PERSON_APPROVED,
+                        person_id=principal.person_id, org_id=principal.org_id,
+                        target=person.email)
+        session.flush()
+    return schemas.ApproveOut(person=person_out(person))
 
 
-@router_api.post("/people/{person_id}/grants", response_model=schemas.PersonOut)
-def set_grant(person_id: int, body: schemas.GrantIn, principal: OwnerDep,
-              session: SessionDep) -> schemas.PersonOut:
-    person = session.get(Person, person_id)
-    if person is None or person.org_id != principal.org_id:
-        raise Denied("no such person, or they are not in your organisation")
+@router_api.post("/grants", response_model=schemas.GrantWrapped)
+def set_grant(body: schemas.GrantCreate, principal: OwnerDep,
+              session: SessionDep) -> schemas.GrantWrapped:
+    """Grant one database, at one database role. Granting again changes the
+    role on the same row (one grant per person and database)."""
+    person = resolve_person(session, principal, body.person_id)
+    connection = resolve_connection(session, principal, body.connection_id).connection
 
-    connection = session.get(Connection, body.connection_id)
-    if connection is None or connection.org_id != principal.org_id:
-        raise Denied("no such database, or it is not yours")
-
-    existing = session.scalar(select(AccessGrant).where(
-        AccessGrant.person_id == person_id,
-        AccessGrant.connection_id == body.connection_id,
+    grant = session.scalar(select(AccessGrant).where(
+        AccessGrant.person_id == person.id,
+        AccessGrant.connection_id == connection.id,
     ))
-    if existing is not None:
-        existing.db_role = body.db_role
-        existing.revoked_at = None
-        existing.granted_by = principal.person_id
+    if grant is not None:
+        grant.db_role = body.db_role
+        grant.revoked_at = None
+        grant.granted_by = principal.person_id
     else:
-        session.add(AccessGrant(
-            person_id=person_id, connection_id=body.connection_id,
-            db_role=body.db_role, granted_by=principal.person_id,
-        ))
+        grant = AccessGrant(person_id=person.id, connection_id=connection.id,
+                            db_role=body.db_role, granted_by=principal.person_id)
+        session.add(grant)
 
     audit_log.write(session, action=audit_log.Action.GRANT_ADDED,
                     person_id=principal.person_id, org_id=principal.org_id,
                     target=f"{person.email}:{connection.name}:{body.db_role}")
     session.flush()
-    return _person_out(person)
+    return schemas.GrantWrapped(grant=schemas.GrantOut(
+        id=grant.id, person_id=person.id, connection_id=connection.id,
+        connection_name=connection.name, db_role=grant.db_role,  # type: ignore[arg-type]
+    ))
 
 
-@router_api.delete("/people/{person_id}/grants/{connection_id}",
-                   status_code=status.HTTP_204_NO_CONTENT, response_model=None)
-def revoke_grant(person_id: int, connection_id: int, principal: OwnerDep,
-                 session: SessionDep) -> None:
+@router_api.delete("/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT,
+                   response_model=None)
+def revoke_grant(grant_id: int, principal: OwnerDep, session: SessionDep) -> None:
     """Revoked, not deleted.
 
     `revoked_at` keeps the history: "who could see this, and until when" is a
-    question somebody will eventually have to answer.
+    question somebody will eventually have to answer. Revoking twice is a
+    no-op.
     """
-    person = session.get(Person, person_id)
-    if person is None or person.org_id != principal.org_id:
-        raise Denied("no such person, or they are not in your organisation")
-
-    grant = session.scalar(select(AccessGrant).where(
-        AccessGrant.person_id == person_id,
-        AccessGrant.connection_id == connection_id,
-        AccessGrant.revoked_at.is_(None),
-    ))
-    if grant is None:
-        return None
-
-    grant.revoked_at = dt.datetime.now(dt.timezone.utc)
-    audit_log.write(session, action=audit_log.Action.GRANT_REVOKED,
-                    person_id=principal.person_id, org_id=principal.org_id,
-                    target=f"{person.email}:{connection_id}")
-    session.flush()
+    grant = resolve_grant(session, principal, grant_id)
+    if grant.revoked_at is None:
+        grant.revoked_at = dt.datetime.now(dt.timezone.utc)
+        audit_log.write(session, action=audit_log.Action.GRANT_REVOKED,
+                        person_id=principal.person_id, org_id=principal.org_id,
+                        target=f"grant:{grant.id}")
+        session.flush()
     return None
 
 
-# ------------------------------------------------------------- internals ----
+@router_api.get("/access", response_model=schemas.AccessOut)
+def access(principal: OwnerDep, session: SessionDep) -> schemas.AccessOut:
+    """Who can use which database, at which role: people x connections.
 
-def _person_out(person: Person) -> schemas.PersonOut:
-    return schemas.PersonOut(
-        id=person.id, email=person.email,
-        product_role=person.product_role,  # type: ignore[arg-type]
-        state=person.state, grants=[],
+    An owner is analyst on every database of their organisation (§3.2)."""
+    people = session.scalars(
+        select(Person).where(Person.org_id == principal.org_id)
+        .order_by(Person.created_at.asc(), Person.id.asc())).all()
+    connections = session.scalars(
+        select(Connection).where(Connection.org_id == principal.org_id)
+        .order_by(Connection.id)).all()
+    held = {
+        (g.person_id, g.connection_id): g.db_role
+        for g in session.scalars(select(AccessGrant).where(
+            AccessGrant.revoked_at.is_(None),
+            AccessGrant.connection_id.in_([c.id for c in connections] or [-1])))
+    }
+    grid = [
+        ["analyst" if p.product_role == "owner" else held.get((p.id, c.id))
+         for c in connections]
+        for p in people
+    ]
+    return schemas.AccessOut(
+        people=[person_out(p) for p in people],
+        connections=[schemas.ConnectionRef(id=c.id, name=c.name) for c in connections],
+        grid=grid,  # type: ignore[arg-type]
     )
 
 
-def _org_out(session, org: Organisation) -> schemas.OrganisationOut:
-    people = session.scalar(
-        select(func.count()).select_from(Person).where(Person.org_id == org.id)
-    ) or 0
-    databases = session.scalar(
-        select(func.count()).select_from(Connection).where(Connection.org_id == org.id)
-    ) or 0
-    return schemas.OrganisationOut(
-        id=org.id, name=org.name, kind=org.kind, domain=org.domain,
-        people_count=people, database_count=databases,
-    )
+@router_api.post("/tables/readonly", response_model=schemas.ReadOnlyOut)
+def mark_read_only(body: schemas.ReadOnlyIn, principal: OwnerDep,
+                   session: SessionDep) -> schemas.ReadOnlyOut:
+    """Close a table to corrections, or open it again (§6.2, §10.2).
+
+    The mark is enforced in core/edit_validator.py, and survives a reindex
+    (db/reindex.py). A table without a primary key was never correctable and
+    cannot be opened.
+    """
+    connection = resolve_connection(session, principal, body.connection_id).connection
+    schema_name, _, table_name = body.table.rpartition(".")
+    schema_name = schema_name or "public"
+
+    known = session.scalar(select(SchemaColumn.id).where(
+        SchemaColumn.connection_id == connection.id,
+        SchemaColumn.schema_name == schema_name,
+        SchemaColumn.table_name == table_name).limit(1))
+    if known is None:
+        raise Denied("no such table, or it is not yours", refused=RefusedObject(
+            principal.person_id, principal.org_id, "table",
+            f"{connection.id}:{body.table}"))
+
+    row = session.scalar(select(EditableTable).where(
+        EditableTable.connection_id == connection.id,
+        EditableTable.schema_name == schema_name,
+        EditableTable.table_name == table_name))
+    if row is None:
+        if not body.read_only:
+            raise ApiError(status.HTTP_400_BAD_REQUEST,
+                           f"{body.table} has no primary key, so a correction "
+                           "could not be pinned to one row",
+                           code="no_primary_key")
+        return schemas.ReadOnlyOut(table=body.table, editable=False)
+
+    row.editable = not body.read_only
+    row.marked_by = principal.person_id if body.read_only else None
+    audit_log.write(session, action=audit_log.Action.TABLE_MARKED,
+                    person_id=principal.person_id, org_id=principal.org_id,
+                    target=f"{connection.name}:{schema_name}.{table_name}",
+                    detail={"read_only": body.read_only})
+    session.flush()
+    # Only a hosted database is ever correctable (§8.1).
+    return schemas.ReadOnlyOut(table=body.table,
+                               editable=row.editable and connection.kind == "internal")

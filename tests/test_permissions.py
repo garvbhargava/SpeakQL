@@ -5,11 +5,13 @@ different questions, and the matrix of the two is where a permission system
 usually leaks. The parts that only Postgres can answer are in
 test_privileges.py; this is what the APPLICATION allows and refuses.
 
-The rule that this file exists to hold down: **a viewer never receives the
-SQL, and neither does anyone in Readout.** Not hidden by the interface --
-absent from the response, so there is nothing in the payload to reveal. The
-same for a column an owner has not marked public: the validator refuses the
-statement rather than the interface dropping a column.
+The rules this file exists to hold down. **Nobody receives the SQL** -- not
+a viewer, not an analyst, in neither persona (§3.6, §10.6, v6.1): it is kept
+in query_log and absent from every response, so there is nothing in the
+payload to reveal. **Persona changes what is shown, never what may run**: a
+viewer is answered in Readout whatever they ask for, and both personas get
+the identical rows. And a column an owner has not marked public is refused
+by the validator rather than dropped by the interface.
 """
 
 from __future__ import annotations
@@ -18,7 +20,9 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import select, text
+
+from tests.sse import outcome
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("META_DSN", "").startswith("postgresql"),
@@ -59,7 +63,7 @@ def stack():
         app.state.engines = engines
         app.state.sessions = SessionFactory(engines.meta)
         app.state.mailer = Mailer(env="test")
-        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_day=100,
+        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_org_hour=100,
                                         export_per_hour=100)
         app.state.llm = None
         app.state.generator = generator
@@ -156,18 +160,29 @@ def people(stack):
     _remove(app)
 
 
-def _headers(people, role: str, persona: str | None = None) -> dict:
-    headers = {"Authorization": f"Bearer {people['tokens'][role]}"}
-    if persona:
-        headers["X-SpeakQL-Persona"] = persona
-    return headers
+def _headers(people, role: str) -> dict:
+    return {"Authorization": f"Bearer {people['tokens'][role]}"}
 
 
-def _ask(stack, people, role: str, sql: str, persona: str | None = None) -> dict:
+def _ask_raw(stack, people, role: str, sql: str, persona: str = "workbench"):
     stack.generator.sql = sql
-    return stack.post("/api/ask", headers=_headers(people, role, persona),
+    return stack.post("/api/ask", headers=_headers(people, role),
                       json={"question": "which regions are there",
-                            "connection_id": people["ids"]["connection"]}).json()
+                            "connection_id": people["ids"]["connection"],
+                            "persona": persona})
+
+
+def _ask(stack, people, role: str, sql: str, persona: str = "workbench") -> dict:
+    return outcome(_ask_raw(stack, people, role, sql, persona))
+
+
+def _last_log(people):
+    from app.main import app  # noqa: PLC0415
+    from db.entities import QueryLog  # noqa: PLC0415
+    with app.state.sessions() as session:
+        return session.scalars(
+            select(QueryLog).where(QueryLog.org_id == people["ids"]["org"])
+            .order_by(QueryLog.id.desc())).first()
 
 
 PUBLIC_QUERY = "SELECT region_name FROM public.regions ORDER BY region_name"
@@ -178,44 +193,58 @@ PRIVATE_QUERY = "SELECT amount FROM public.orders LIMIT 5"
 
 def test_a_viewer_may_read_a_public_column(stack, people):
     answer = _ask(stack, people, "viewer", PUBLIC_QUERY)
-    assert answer.get("rows"), answer
-    assert answer["columns"] == ["region_name"]
+    assert answer["event"] == "answer", answer
+    assert answer["rows"] and list(answer["rows"][0]) == ["region_name"]
 
 
-def test_a_viewer_never_receives_the_sql(stack, people):
-    """Absent from the payload, not hidden by the interface: a viewer looking
-    at the network tab finds nothing, because nothing was sent."""
-    answer = _ask(stack, people, "viewer", PUBLIC_QUERY)
-    assert answer["sql"] is None
+@pytest.mark.parametrize("role", ["owner", "analyst", "viewer"])
+@pytest.mark.parametrize("persona", ["workbench", "readout"])
+def test_nobody_receives_the_sql_in_either_persona(stack, people, role, persona):
+    """§3.6, §10.6 (v6.1): absent from the payload for every role and both
+    personas -- and kept, whole, in query_log.generated_sql."""
+    response = _ask_raw(stack, people, role, PUBLIC_QUERY, persona)
+    answer = outcome(response)
+    assert answer["event"] == "answer"
+    assert "SELECT" not in response.text
+    assert "ORDER BY" not in response.text
+    # The explanation names its source table (§4.1 step 11) -- a table name
+    # is not the statement, and is meant to be shown.
+    assert _last_log(people).generated_sql == PUBLIC_QUERY
 
 
 def test_a_viewer_cannot_read_a_column_the_owner_did_not_publish(stack, people):
     answer = _ask(stack, people, "viewer", PRIVATE_QUERY)
-    assert answer.get("mode") == "blocked", answer
+    assert answer["event"] == "blocked", answer
     assert answer["layer"] == 2
-    assert answer.get("rows") is None
+    assert answer["statement_kind"] == "SELECT"
+    assert "rows" not in answer
 
 
-def test_an_analyst_reads_any_table_and_sees_the_sql(stack, people):
-    answer = _ask(stack, people, "analyst", PRIVATE_QUERY)
-    assert answer.get("rows"), answer
-    assert answer["sql"] == PRIVATE_QUERY
+def test_an_analyst_reads_any_table_and_still_gets_no_sql(stack, people):
+    """Reversed in v6.1. This test used to assert that an analyst in
+    Workbench received the statement; §3.6 and §16.3 row 18 removed that
+    for everyone, so it now asserts the opposite."""
+    response = _ask_raw(stack, people, "analyst", PRIVATE_QUERY)
+    answer = outcome(response)
+    assert answer["event"] == "answer" and answer["rows"], answer
+    assert PRIVATE_QUERY not in response.text
 
 
-def test_readout_withholds_the_sql_from_an_analyst_too(stack, people):
-    """The persona is a display choice and the grant is a permission. In
-    Readout the server removes the statement; it is not the interface
-    declining to draw it."""
-    answer = _ask(stack, people, "analyst", PRIVATE_QUERY, persona="readout")
-    assert answer.get("rows"), answer
-    assert answer["sql"] is None
+def test_both_personas_get_the_identical_rows(stack, people):
+    """§3.6: persona never removes rows."""
+    workbench = _ask(stack, people, "analyst", PUBLIC_QUERY, "workbench")
+    readout = _ask(stack, people, "analyst", PUBLIC_QUERY, "readout")
+    assert workbench["rows"] == readout["rows"]
+    assert _last_log(people).persona == "readout"
 
 
-def test_the_persona_header_cannot_grant_anything(stack, people):
-    """Workbench does not turn a viewer into an analyst."""
+def test_asking_for_workbench_cannot_grant_a_viewer_anything(stack, people):
+    """Workbench does not turn a viewer into an analyst: the private read is
+    still refused, and the viewer is answered in Readout, which a viewer
+    grant cannot change (§3.6)."""
     answer = _ask(stack, people, "viewer", PRIVATE_QUERY, persona="workbench")
-    assert answer.get("mode") == "blocked"
-    assert answer.get("sql") is None
+    assert answer["event"] == "blocked"
+    assert _last_log(people).persona == "readout"
 
 
 # ========================================================= administering ====
@@ -223,10 +252,10 @@ def test_the_persona_header_cannot_grant_anything(stack, people):
 def test_only_an_owner_may_invite(stack, people):
     body = {"email": f"new@{DOMAIN}", "grants": []}
     for role in ("analyst", "viewer"):
-        assert stack.post("/api/org/invite", headers=_headers(people, role),
+        assert stack.post("/api/org/invitations", headers=_headers(people, role),
                           json=body).status_code == 403
 
-    created = stack.post("/api/org/invite", headers=_headers(people, "owner"),
+    created = stack.post("/api/org/invitations", headers=_headers(people, "owner"),
                          json=body)
     assert created.status_code == 201, created.text
 
@@ -240,8 +269,23 @@ def test_only_an_owner_sees_the_people_list(stack, people):
 
 def test_a_member_cannot_grant_themselves_access(stack, people):
     response = stack.post(
-        f"/api/org/people/{people['ids']['viewer']}/grants",
-        headers=_headers(people, "viewer"),
-        json={"connection_id": people["ids"]["connection"], "db_role": "analyst"},
+        "/api/org/grants", headers=_headers(people, "viewer"),
+        json={"person_id": people["ids"]["viewer"],
+              "connection_id": people["ids"]["connection"], "db_role": "analyst"},
     )
     assert response.status_code == 403
+
+
+def test_a_viewer_lists_their_database_at_viewer(stack, people):
+    listed = stack.get("/api/connections", headers=_headers(people, "viewer")).json()
+    assert [(c["id"], c["db_role"], c["editable"]) for c in listed] == [
+        (people["ids"]["connection"], "viewer", False)]
+    me = stack.get("/api/auth/me", headers=_headers(people, "viewer")).json()
+    assert me["persona"] == "readout"
+
+
+def test_a_viewer_sees_only_public_columns_of_the_schema(stack, people):
+    tables = stack.get(f"/api/schema/{people['ids']['connection']}",
+                       headers=_headers(people, "viewer")).json()["tables"]
+    assert [t["name"] for t in tables] == ["regions"]
+    assert {c["name"] for c in tables[0]["columns"]} == PUBLIC_COLUMNS

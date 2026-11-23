@@ -31,6 +31,8 @@ from db.host_guard import HostRefusal, HostRefused, HostVerdict, external_url, p
 from db.tenant_engine import ConnectionUnavailable, TenantEngines, WriteNotSupported
 
 KEY = "test-only-secret-key"
+# Credentials are sealed under their own key since v6.1 (§13.1), never SECRET_KEY.
+CREDENTIAL_KEY = "test-only-credential-key"
 
 
 def _settings(**overrides):
@@ -47,8 +49,9 @@ def _settings(**overrides):
         retriever_checkpoint="ml/checkpoints/retriever",
         free_email_mode="personal_workspace",
         statement_timeout_ms=10_000, max_rows=5_000, invite_ttl_hours=168,
-        rate_ask_per_hour=60, rate_upload_per_day=20, rate_export_per_hour=30,
+        rate_ask_per_hour=60, rate_upload_per_org_hour=20, rate_export_per_hour=30,
         rate_codes_per_address_hour=10, rate_codes_per_ip_hour=30,
+        encryption_key=CREDENTIAL_KEY,
     )
     base.update(overrides)
     return config.Settings(**base)
@@ -217,7 +220,7 @@ def _external(host="warehouse.example.com", cipher=None):
     return _connection(
         7, "external", "sales", host=host, port=5432,
         secret_cipher=cipher if cipher is not None else seal(
-            KEY, json.dumps({"username": "reader", "password": "p@ss/w?rd"})),
+            CREDENTIAL_KEY, json.dumps({"username": "reader", "password": "p@ss/w?rd"})),
     )
 
 
@@ -279,6 +282,7 @@ def test_missing_credentials_are_refused():
 
 _RUNTIME = {
     "SECRET_KEY": KEY,
+    "ENCRYPTION_KEY": CREDENTIAL_KEY,
     "META_DSN": "postgresql+psycopg://speakql_app:a@db:5432/speakql_meta",
     "RO_DSN": "postgresql+psycopg://speakql_ro:r@db:5432/northwind_dw",
     "WRITE_DSN": "postgresql+psycopg://speakql_write:w@db:5432/northwind_dw",
@@ -295,6 +299,42 @@ def _environment(monkeypatch, **overrides):
 def test_least_privilege_roles_are_accepted(monkeypatch):
     _environment(monkeypatch)
     assert config.load().meta_dsn.startswith("postgresql+psycopg://speakql_app:")
+
+
+def test_the_credential_key_is_required(monkeypatch):
+    """§13.1: ENCRYPTION_KEY is its own setting, and the API will not start
+    without it rather than fall back to deriving it from SECRET_KEY."""
+    _environment(monkeypatch)
+    monkeypatch.delenv("ENCRYPTION_KEY")
+    with pytest.raises(config.ConfigError, match="ENCRYPTION_KEY"):
+        config.load()
+
+
+def test_the_credential_key_must_not_be_the_signing_key(monkeypatch):
+    _environment(monkeypatch, ENCRYPTION_KEY=KEY)
+    with pytest.raises(config.ConfigError, match="differ"):
+        config.load()
+
+
+def test_credentials_stored_under_the_signing_key_must_be_entered_again():
+    """Before v6.1 the credential key was derived from SECRET_KEY. Those
+    ciphertexts do not open under ENCRYPTION_KEY: the connection is
+    registered again, which is stated rather than guessed around."""
+    old = seal(KEY, json.dumps({"username": "reader", "password": "x"}))
+    with pytest.raises(CredentialError):
+        unseal(CREDENTIAL_KEY, old)
+
+
+def test_the_section_13_values_are_the_defaults(monkeypatch):
+    _environment(monkeypatch)
+    settings = config.load()
+    assert (settings.access_token_minutes, settings.refresh_token_days) == (15, 7)
+    assert (settings.otp_signup_ttl_seconds, settings.otp_login_ttl_seconds) == (600, 300)
+    assert (settings.otp_max_attempts, settings.otp_max_failed_codes,
+            settings.otp_lockout_minutes, settings.otp_resend_cooldown_seconds) == (5, 5, 15, 60)
+    assert (settings.rate_ask_per_hour, settings.rate_ask_per_org_hour,
+            settings.rate_upload_per_org_hour, settings.rate_export_per_hour,
+            settings.rate_correct_per_person_hour) == (60, 600, 20, 30, 120)
 
 
 @pytest.mark.parametrize("variable,user", [

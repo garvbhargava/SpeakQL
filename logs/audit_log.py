@@ -41,6 +41,7 @@ class Action(str, Enum):
     CONNECTION_ADDED = "connection.added"
     CONNECTION_REFUSED = "connection.refused"
     DATASET_UPLOADED = "dataset.uploaded"
+    TABLE_MARKED = "table.read_only_mark"
     MERGE_APPROVED = "merge.approved"
     MERGE_REJECTED = "merge.rejected"
     MERGE_STALE = "merge.stale"
