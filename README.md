@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-to%20be%20measured-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-559%20passing-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -43,8 +43,8 @@ branch is [the README on `main`](https://github.com/garvbhargava/SpeakQL/tree/ma
 
 SpeakQL converts a plain-English business question into SQL, refuses anything
 that is not a single read-only `SELECT`, runs it under a database account that
-can only read, and returns the number, a chart, an explanation and the SQL that
-produced it.
+can only read, and returns the number, a chart and an explanation. The SQL that
+produced it never leaves the server: it is kept in `query_log` (§10.6).
 
 This branch holds the **backend only** — the API, the database layer, the four
 safety layers and the model interfaces. The interface lives on `Frontend`.
@@ -148,7 +148,7 @@ answer + chart + explanation + the SQL   →   query_log
 Both are trained in-house, on this machine, on a CPU. **Both are optional at
 runtime**: with no checkpoint the pipeline retrieves lexically and generates
 with Gemma — which is not a degraded mode so much as the off-the-shelf
-baseline the comparative study measures against. `/health` says which is
+baseline the comparative study measures against. `/api/health` says which is
 loaded.
 
 | | Model A — retrieval | Model B — generation |
@@ -367,7 +367,7 @@ from Northwind's, so an answer read from the wrong warehouse would be visibly wr
 Verify:
 
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:8000/api/health
 ```
 
 ```json
@@ -390,7 +390,7 @@ make up-local     # adds the llm container
 make pull-model   # ~3 GB, once
 ```
 
-Without it the API still starts, still answers `/health`, and the explainer
+Without it the API still starts, still answers `/api/health`, and the explainer
 falls back to a deterministic sentence — a backend that refused to boot without
 a 3 GB download would make the whole demo hostage to it.
 
@@ -443,7 +443,7 @@ speakql.mail: SIGN-IN CODE for you@company.com is 418902
 
 ## API
 
-24 routes, plus `/health`. Full OpenAPI at `http://localhost:8000/docs`.
+24 routes, plus `/api/health`. Full OpenAPI at `http://localhost:8000/docs`.
 
 | Method | Route | What |
 |---|---|---|
@@ -627,7 +627,7 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**Test count: to be measured.** These run anywhere, without a database (count to be measured):
+**559 tests.** 480 of them run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
@@ -636,14 +636,15 @@ make test-privileges    # the Postgres assertions, against the live database
 | `test_isolation.py` | Per-connection routing, the `current_database()` refusal, host pinning, the password-moves-the-host bug, credential sealing, the superuser refusal, the overlay rewrite |
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
 | `test_models.py` | The seams around the two models: the input format both training and serving must agree on, ranking and cutoff, the confidence the router routes on, and that a missing checkpoint degrades instead of failing |
-| `test_api.py` | The real app end to end: signup and sign-in, codes kept hashed in the database and surviving a restart, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, the §10.7 error envelope, the answer stream (twelve stages, one outcome, `done`), layer 1 and layer 2 blocks, the incomplete count, one clarification and its resumption, threads, grants by id, read-only tables, undo and its 409 |
+| `test_api.py` | The real app end to end: signup and sign-in, codes kept hashed in the database and surviving a restart, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, the §10.7 error envelope, the answer stream (twelve stages, one outcome, `done`), layer 1 and layer 2 blocks, the incomplete count, one clarification and its resumption, threads, the dates stage 3 gives a named and a relative period, grants by id, read-only tables, undo and its 409 |
 | `test_contract.py` | Exactly the §10 routes are served, with exactly the §10 request and response fields and the §10.6 stream events; voice and export are absent until step 6; no shape has a field for SQL |
+| `test_dates.py` | Named periods get explicit dates: every month, quarter, year and ISO-week form, year boundaries and leap years, what is left exactly as typed, relative periods counted from the warehouse clock (asked once, and only when needed), and training and serving rewriting a question identically |
 | `test_describe.py` | The column descriptions introspection writes, pinned for all 86 columns of the 18 tables |
 | `test_retriever_text.py` | The table text Model A embeds is identical in serving and in training, carries every column's description, and fits MiniLM's 256 tokens |
 | `test_synth.py` | The synthetic pairs: the eight suggested questions in no split, held-out shapes never trained, one SQL per question, every gold SQL past the validator |
 | `test_training.py` | The training machinery: recall@k as §12.2 defines it, the valid-query rate, crash-safe checkpoint swaps and resume, inputs shaped like what the API sends |
 
-And **those that only Postgres can answer** (count to be measured), run in the
+And **79 that only Postgres can answer**, run in the
 container — the privilege assertions below, the seed's guarantees on the live
 warehouses, the two registry readers agreeing on the model's table text, plus three
 suites that SQLite cannot host at all (the

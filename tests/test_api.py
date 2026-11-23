@@ -665,6 +665,33 @@ def test_a_follow_up_lands_in_the_same_thread(client, asker):
     assert set(listed[0]) == {"id", "title", "updated_at"}
 
 
+def test_stage_3_gives_every_period_its_dates(client, asker):
+    """Stage 3 writes an explicit range after every period before the model
+    sees the question (core/dates.py). "November 2025" needs no clock; "last
+    quarter" counts from the warehouse's own CURRENT_DATE, read through
+    app.state.engines. When stage 3 cannot reach that clock the resolver does
+    not fail -- it logs a warning and passes the period on as typed -- so no
+    other test notices. This one reads the question as stage 3 stored it."""
+    from core import dates  # noqa: PLC0415
+
+    def resolved(question: str) -> str:
+        answer = outcome(_ask(client, asker, question,
+                              "SELECT SUM(amount) AS total FROM orders"))
+        assert answer["event"] == "answer"
+        thread = client.get(f"/api/threads/{answer['done']['thread_id']}",
+                            headers=_auth(asker["token"])).json()
+        return thread["messages"][-1]["resolved_question"]
+
+    named = resolved("total amount of orders in November 2025")
+    assert named.endswith("November 2025 (from 2025-11-01 to before 2025-12-01)")
+
+    today = dates.database_today(_app().state.engines.tenants.read(None))
+    relative = "total amount of orders last quarter"
+    expected = dates.annotate(relative, today)
+    assert expected != relative
+    assert resolved(relative) == expected, "last quarter was left without dates"
+
+
 def test_asking_into_someone_elses_thread_is_refused(client, asker):
     first = outcome(_ask(client, asker, "total amount of orders by region", TOTALS))
     other = sign_in(client, "intruder@gmail.com")
