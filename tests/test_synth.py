@@ -16,7 +16,10 @@ is ml/synth.py's job when it writes the files.
     every thin shape, and each count-versus-sum shape, has at least 12 pairs
     every month and quarter is trained about equally often
     "the most orders" and "the highest order value" are both trained, and
-        so are "the most shipments" and "the most units"
+        so are "the most shipments" and "the most units"; every counting
+        shape has its summing twin beside it
+    every question is dated exactly as step 3 dates it at serving, and every
+        date range a gold SQL filters on is written in its question
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from core import dates
+from core.context_resolver import resolve
 from core.validator import Permitted, validate
 from ml import synth
 from scripts.seed_warehouse import TABLES
@@ -62,7 +67,7 @@ def test_the_builder_passes_its_own_check(built):
 def test_no_suggested_question_is_in_any_split(built):
     suggested = {synth.normalise(q) for q in synth.SUGGESTED}
     for row in _both(built):
-        assert synth.normalise(row["question"]) not in suggested, row
+        assert synth.normalise(dates.strip(row["question"])) not in suggested, row
 
 
 def test_held_out_shapes_are_tested_and_never_trained(built):
@@ -83,12 +88,13 @@ def test_a_test_wording_is_never_trained(built):
     for pair in built:
         if pair.split in ("train", "dev"):
             wording = tested[pair.template]
+            asked = dates.strip(pair.question)       # the person's words
             if "{" not in wording:
-                assert pair.question != wording, pair
+                assert asked != wording, pair
             else:
                 prefix = wording.split("{", 1)[0]
-                assert not (prefix and pair.question.startswith(prefix)
-                            and pair.question.endswith(wording.rsplit("}", 1)[-1])
+                assert not (prefix and asked.startswith(prefix)
+                            and asked.endswith(wording.rsplit("}", 1)[-1])
                             and wording.count("{") == 1), pair
 
 
@@ -122,7 +128,8 @@ def test_no_question_mentions_churn_cancellations_or_harbor(built):
 
 
 def test_the_demo_questions_are_trained():
-    trained = {synth.normalise(r["question"]) for r in _committed() if r["split"] == "train"}
+    trained = {synth.normalise(dates.strip(r["question"]))
+               for r in _committed() if r["split"] == "train"}
     for question in synth.DEMO_QUESTIONS:
         assert synth.normalise(question) in trained, question
 
@@ -153,8 +160,8 @@ def test_the_thin_shapes_and_the_contrasts_have_at_least_12_pairs():
     """Step 2, second run: a shape with no slots gets one pair per wording,
     and the 6 or 7 the thin shapes had was too few. Every shape given more
     wordings, and both new contrast shapes, now have at least 12."""
-    widened = set(synth.MORE_PHRASINGS) | {"top_customer_by_value",
-                                           "top_carrier_by_shipments"}
+    widened = set(synth.MORE_PHRASINGS) | set(COUNT_AND_SUM_TWINS) | {
+        twin for twins in COUNT_AND_SUM_TWINS.values() for twin in twins}
     per_shape = Counter(r["template"] for r in _committed())
     short = {name: per_shape[name] for name in widened if per_shape[name] < 12}
     assert not short, short
@@ -183,7 +190,47 @@ def test_every_month_and_quarter_is_trained_about_equally():
     assert min(quarters) >= 0.6 * max(quarters), counts
 
 
+# Each counting shape, and the summing shapes trained beside it.
+COUNT_AND_SUM_TWINS = {
+    "customer_with_most_orders": ("top_customer_by_value",),
+    "top_carrier_by_shipments": ("units_by_carrier",),
+    "orders_per_customer": (),
+    "shipments_by_carrier": ("units_per_carrier",),
+    "returns_by_product": ("returned_units_by_product",),
+    "orders_by_employee": ("sales_by_employee",),
+    "employee_with_most_orders": ("top_employee",),
+    "purchase_orders_by_supplier": ("spend_by_supplier",),
+    "supplier_with_most_purchase_orders": ("top_supplier_by_spend",),
+}
+
+
 def test_counting_and_summing_shapes_are_trained_side_by_side():
+    """Step 2, third run: the second model still summed amounts for "which
+    customer placed the most orders?". Every counting shape is trained, with
+    at least 12 pairs, next to the summing shape it is confused with."""
     trained = {r["template"] for r in _committed() if r["split"] == "train"}
-    assert {"customer_with_most_orders", "top_customer_by_value",
-            "top_carrier_by_shipments", "units_by_carrier"} <= trained
+    per_shape = Counter(r["template"] for r in _committed())
+    for counting, summing in COUNT_AND_SUM_TWINS.items():
+        assert counting in trained and set(summing) <= trained, counting
+        assert "COUNT(*)" in next(r["sql"] for r in _committed() if r["template"] == counting)
+        assert per_shape[counting] >= 12, (counting, per_shape[counting])
+        for twin in summing:
+            assert "SUM(" in next(r["sql"] for r in _committed() if r["template"] == twin)
+
+
+def test_every_question_is_dated_as_serving_dates_it(built):
+    """The same function on both sides (core/dates.py): what the model is
+    trained on is exactly what step 3 hands it for the same words."""
+    for row in _both(built):
+        asked = dates.strip(row["question"])
+        assert resolve(asked, []).question == row["question"], row
+
+
+def test_every_gold_date_range_is_written_in_its_question(built):
+    """Half-open ranges only, and each one the SQL filters on is in the
+    question, so the model copies dates instead of working them out."""
+    dated = 0
+    for row in _both(built):
+        assert synth.date_mismatch(row["question"], row["sql"]) is None, row
+        dated += bool(dates.ranges(row["question"]))
+    assert dated > 500

@@ -57,6 +57,7 @@ from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from ml.paths import BACKEND, SYNTH, write_jsonl
+from core import dates
 from scripts.seed_warehouse import (
     NORTHWIND, NORTHWIND_CUSTOMERS, NORTHWIND_PRODUCTS, NORTHWIND_REGIONS,
 )
@@ -126,20 +127,23 @@ AMOUNTS = [30000, 50000, 70000]
 _ORDINAL = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 _MONTH = ("January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December")
-_LAST_DAY = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+# Every range is core/dates.py's: start inclusive, end the first day after.
+# The gold SQL filters with them (">= start AND < end") and every question
+# carries them (dates.annotate in build()), so a range in a training question
+# is always the range its SQL uses -- and the one serving adds.
+def _range(period: dates.Period) -> dict:
+    return {"start": period.start.isoformat(), "end": period.end.isoformat()}
 
 
 def _quarter(year: int, quarter: int, label: str) -> dict:
-    first, last = 3 * quarter - 2, 3 * quarter
     return {"label": label, "year": year, "quarter": quarter,
-            "start": f"{year}-{first:02d}-01",
-            "end": f"{year}-{last:02d}-{_LAST_DAY[last - 1]}"}
+            **_range(dates.quarter(year, quarter))}
 
 
 def _month(year: int, month: int) -> dict:
-    last = 29 if (month == 2 and year % 4 == 0) else _LAST_DAY[month - 1]
-    return {"label": f"{_MONTH[month - 1]} {year}",
-            "start": f"{year}-{month:02d}-01", "end": f"{year}-{month:02d}-{last}"}
+    return {"label": f"{_MONTH[month - 1]} {year}", **_range(dates.month(year, month))}
 
 
 # Complete periods only, both quarter styles.
@@ -149,16 +153,18 @@ QUARTERS = ([_quarter(y, q, f"Q{q} {y}") for y, q in _QUARTERS]
 MONTHS = ([_month(2025, m) for m in range(1, 13)]
           + [_month(2026, m) for m in range(1, 10)])
 PERIODS = QUARTERS + MONTHS + [
-    {"label": "2025", "start": "2025-01-01", "end": "2025-12-31"},
+    {"label": "2025", **_range(dates.year(2025))},
 ]
 SHIPPING_PERIODS = MONTHS + [
     # The wording the training pairs used before v6.1 (§11.4: nothing else
-    # ships from 16 to 23 March, so it finds the same nine as week 12).
-    {"label": "the week of 16 March 2025", "start": "2025-03-16", "end": "2025-03-22"},
+    # ships from 16 to 23 March, so it finds the same nine as week 12). A
+    # full date is not a period core/dates.py dates, so this question keeps
+    # its words and nothing more; two of the 265 test questions use it.
+    {"label": "the week of 16 March 2025", "start": "2025-03-16", "end": "2025-03-23"},
 ]
 # ISO weeks, as PostgreSQL's EXTRACT(WEEK ...) counts them (§11.4).
-WEEKS = ([{"year": 2025, "week": w} for w in range(1, 53)]
-         + [{"year": 2026, "week": w} for w in range(1, 40)])
+WEEKS = ([{"year": 2025, "week": w, **_range(dates.iso_week(2025, w))} for w in range(1, 53)]
+         + [{"year": 2026, "week": w, **_range(dates.iso_week(2026, w))} for w in range(1, 40)])
 
 SLOTS: dict[str, list] = {
     "region": REGIONS,
@@ -191,8 +197,7 @@ ITEMS_TO_PRODUCTS = (
 # Inventory holds a count per warehouse and product at every month end; "how
 # much is in stock" means the latest count, not the sum of all of them.
 LATEST_COUNT = "i.counted_on = (SELECT MAX(counted_on) FROM inventory)"
-ISO_WEEK = ("EXTRACT(ISOYEAR FROM shipped_on) = {week_year} "
-            "AND EXTRACT(WEEK FROM shipped_on) = {week_week}")
+ISO_WEEK = "shipped_on >= '{week_start}' AND shipped_on < '{week_end}'"
 MARGIN = ("(SUM(oi.qty * oi.unit_price) - SUM(oi.qty * p.unit_cost)) "
           "/ SUM(oi.qty * oi.unit_price)")
 
@@ -583,6 +588,23 @@ MORE_PHRASINGS: dict[str, tuple[str, ...]] = {
         "By units, which carrier shipped the most?",
         "Which carrier delivered the most units in total?",
     ),
+    # Third run: the counting shapes that had 8 pairs, beside the new
+    # count-by-entity shapes at the end of TEMPLATES. The second model still
+    # summed amounts for "which customer placed the most orders?".
+    "orders_per_customer": (
+        "How many orders has every customer placed with us?",
+        "Customer by customer, how many orders?",
+        "Count the orders for each customer",
+        "Tally the orders by customer",
+        "For each customer, the number of orders placed",
+    ),
+    "shipments_by_carrier": (
+        "How many times has each carrier shipped for us?",
+        "Shipments counted per carrier",
+        "Carrier by carrier, how many shipments?",
+        "Tally the shipments by carrier",
+        "For each carrier, the number of shipments made",
+    ),
 }
 
 
@@ -681,7 +703,7 @@ TEMPLATES: list[Template] = [
        "Which region's customers ordered the most in {period_label}?",
        "Top region for {period_label}"),
       f"SELECT r.region_name, SUM(o.amount) AS total_amount {SALES_BY_REGION} "
-      "WHERE o.order_date BETWEEN '{period_start}' AND '{period_end}' "
+      "WHERE o.order_date >= '{period_start}' AND o.order_date < '{period_end}' "
       "GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
       slots=("period",)),
 
@@ -721,7 +743,7 @@ TEMPLATES: list[Template] = [
        "How much did we sell in {period_label}?",
        "Sum of orders in {period_label}"),
       "SELECT SUM(amount) AS total_amount FROM orders "
-      "WHERE order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE order_date >= '{period_start}' AND order_date < '{period_end}'",
       slots=("period",)),
 
     T("order_count_in_period",
@@ -731,7 +753,7 @@ TEMPLATES: list[Template] = [
        "Count the orders from {period_label}",
        "How many orders did we take in {period_label}?"),
       "SELECT COUNT(*) AS orders FROM orders "
-      "WHERE order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE order_date >= '{period_start}' AND order_date < '{period_end}'",
       slots=("period",)),
 
     T("best_month",
@@ -885,7 +907,7 @@ TEMPLATES: list[Template] = [
        "How many shipments were sent in {shipping_period_label}?",
        "Number of shipments during {shipping_period_label}"),
       "SELECT COUNT(*) AS shipments FROM shipments "
-      "WHERE shipped_on BETWEEN '{shipping_period_start}' AND '{shipping_period_end}'",
+      "WHERE shipped_on >= '{shipping_period_start}' AND shipped_on < '{shipping_period_end}'",
       slots=("shipping_period",)),
 
     # ISO weeks: "week N of YYYY" is the ISO week, Monday to Sunday (§11.4).
@@ -1066,7 +1088,7 @@ TEMPLATES: list[Template] = [
        "Purchase order total for {period_label}",
        "Supplier spend during {period_label}"),
       "SELECT SUM(amount) AS total_amount FROM purchase_orders "
-      "WHERE ordered_on BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE ordered_on >= '{period_start}' AND ordered_on < '{period_end}'",
       slots=("period",)),
 
     T("purchase_count_in_period",
@@ -1076,7 +1098,7 @@ TEMPLATES: list[Template] = [
        "Count the purchase orders from {period_label}",
        "Purchase orders raised in {period_label}"),
       "SELECT COUNT(*) AS purchase_orders FROM purchase_orders "
-      "WHERE ordered_on BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE ordered_on >= '{period_start}' AND ordered_on < '{period_end}'",
       slots=("period",)),
 
     T("spend_by_supplier",
@@ -1228,7 +1250,7 @@ TEMPLATES: list[Template] = [
       "SELECT SUM(o.amount) AS total_amount FROM orders o "
       "JOIN employees e ON e.employee_id = o.employee_id "
       "WHERE e.name = '{employee}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("employee", "period")),
 
     T("employee_title",
@@ -1269,7 +1291,7 @@ TEMPLATES: list[Template] = [
        "Who started working for us in 2025?",
        "Employees hired in 2025"),
       "SELECT name, hired_on FROM employees "
-      "WHERE hired_on BETWEEN '2025-01-01' AND '2025-12-31' ORDER BY hired_on"),
+      "WHERE hired_on >= '2025-01-01' AND hired_on < '2026-01-01' ORDER BY hired_on"),
 
     # ------------------------------------------- warehouses and inventory ----
     T("warehouse_city",
@@ -1334,7 +1356,7 @@ TEMPLATES: list[Template] = [
        "How many times did customers send goods back in {period_label}?",
        "Returns logged in {period_label}"),
       "SELECT COUNT(*) AS returns FROM returns "
-      "WHERE returned_on BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE returned_on >= '{period_start}' AND returned_on < '{period_end}'",
       slots=("period",)),
 
     T("returns_by_reason",
@@ -1415,7 +1437,7 @@ TEMPLATES: list[Template] = [
        "How many times did customers contact support in {period_label}?",
        "Ticket count for {period_label}"),
       "SELECT COUNT(*) AS tickets FROM support_tickets "
-      "WHERE opened_on BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE opened_on >= '{period_start}' AND opened_on < '{period_end}'",
       slots=("period",)),
 
     # ------------------------------------------------ invoices, payments ----
@@ -1464,7 +1486,7 @@ TEMPLATES: list[Template] = [
        "What came in as payments during {period_label}?",
        "Total payments for {period_label}"),
       "SELECT SUM(amount) AS total_amount FROM payments "
-      "WHERE paid_on BETWEEN '{period_start}' AND '{period_end}'",
+      "WHERE paid_on >= '{period_start}' AND paid_on < '{period_end}'",
       slots=("period",)),
 
     T("unpaid_for_customer",
@@ -1487,7 +1509,7 @@ TEMPLATES: list[Template] = [
        "Promotions running in {period_label}",
        "Show the offers we ran in {period_label}"),
       "SELECT name, starts_on, ends_on, discount_pct FROM promotions "
-      "WHERE starts_on <= '{period_end}' AND ends_on >= '{period_start}' "
+      "WHERE starts_on < '{period_end}' AND ends_on >= '{period_start}' "
       "ORDER BY starts_on",
       slots=("period",)),
 
@@ -1602,7 +1624,7 @@ TEMPLATES: list[Template] = [
       "JOIN categories c ON c.category_id = p.category_id "
       "JOIN orders o ON o.order_id = oi.order_id "
       "WHERE c.name = '{category}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("category", "period"), holdout=True),
 
     T("purchase_spend_by_country",
@@ -1623,7 +1645,7 @@ TEMPLATES: list[Template] = [
       "SELECT SUM(s.units) AS units FROM shipments s "
       "JOIN warehouses w ON w.warehouse_id = s.warehouse_id "
       "WHERE w.name = '{warehouse}' "
-      "AND s.shipped_on BETWEEN '{shipping_period_start}' AND '{shipping_period_end}'",
+      "AND s.shipped_on >= '{shipping_period_start}' AND s.shipped_on < '{shipping_period_end}'",
       slots=("warehouse", "shipping_period"), holdout=True),
 
     T("returns_by_customer",
@@ -1661,7 +1683,7 @@ TEMPLATES += [
        "Give me {region}'s total for {period_label}"),
       f"SELECT SUM(o.amount) AS total_amount {SALES_BY_REGION} "
       "WHERE r.region_name = '{region}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("region", "period")),
 
     T("orders_for_customer_in_period",
@@ -1673,7 +1695,7 @@ TEMPLATES += [
       "SELECT COUNT(*) AS orders FROM orders o "
       "JOIN customers c ON c.customer_id = o.customer_id "
       "WHERE c.name = '{customer}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("customer", "period")),
 
     T("spend_for_customer_in_period",
@@ -1685,7 +1707,7 @@ TEMPLATES += [
       "SELECT SUM(o.amount) AS total_amount FROM orders o "
       "JOIN customers c ON c.customer_id = o.customer_id "
       "WHERE c.name = '{customer}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("customer", "period")),
 
     T("top_customers_in_region",
@@ -1719,7 +1741,7 @@ TEMPLATES += [
       "JOIN products p ON p.product_id = oi.product_id "
       "JOIN orders o ON o.order_id = oi.order_id "
       "WHERE p.name = '{product}' "
-      "AND o.order_date BETWEEN '{period_start}' AND '{period_end}'",
+      "AND o.order_date >= '{period_start}' AND o.order_date < '{period_end}'",
       slots=("product", "period")),
 
     T("units_for_carrier_in_period",
@@ -1729,7 +1751,7 @@ TEMPLATES += [
        "Total units {carrier} moved in {shipping_period_label}",
        "How much did {carrier} ship in {shipping_period_label}?"),
       "SELECT SUM(units) AS units FROM shipments WHERE carrier = '{carrier}' "
-      "AND shipped_on BETWEEN '{shipping_period_start}' AND '{shipping_period_end}'",
+      "AND shipped_on >= '{shipping_period_start}' AND shipped_on < '{shipping_period_end}'",
       slots=("carrier", "shipping_period")),
 
     T("shipments_for_carrier_in_period",
@@ -1739,7 +1761,7 @@ TEMPLATES += [
        "{carrier} shipments in {shipping_period_label}",
        "Number of {carrier} shipments for {shipping_period_label}"),
       "SELECT COUNT(*) AS shipments FROM shipments WHERE carrier = '{carrier}' "
-      "AND shipped_on BETWEEN '{shipping_period_start}' AND '{shipping_period_end}'",
+      "AND shipped_on >= '{shipping_period_start}' AND shipped_on < '{shipping_period_end}'",
       slots=("carrier", "shipping_period")),
 
     # The other direction of the sort. A model trained only on "highest"
@@ -1762,7 +1784,7 @@ TEMPLATES += [
        "Weakest month of 2025 by order amount",
        "The 2025 month with the smallest total"),
       "SELECT DATE_TRUNC('month', order_date) AS month, SUM(amount) AS total_amount "
-      "FROM orders WHERE order_date BETWEEN '2025-01-01' AND '2025-12-31' "
+      "FROM orders WHERE order_date >= '2025-01-01' AND order_date < '2026-01-01' "
       "GROUP BY month ORDER BY total_amount ASC LIMIT 1"),
 
     T("smallest_orders",
@@ -1820,6 +1842,118 @@ TEMPLATES += [
        "Carrier with the largest number of shipments"),
       "SELECT carrier, COUNT(*) AS shipments FROM shipments "
       "GROUP BY carrier ORDER BY shipments DESC LIMIT 1"),
+
+    # ----------------------------------- counting by entity, beside summing --
+    # Third run. Each counts rows per entity, and each has a summing twin
+    # trained beside it: returned_units_by_product, sales_by_employee,
+    # top_employee, spend_by_supplier, top_supplier_by_spend, and -- added
+    # here, as shipments_by_carrier had none -- units_per_carrier.
+    T("returns_by_product",
+      ("How many returns has each product had?",
+       "Number of returns per product",
+       "Return count by product",
+       "Count the returns for every product",
+       "Which products have the most returns, by count?",
+       "Products ranked by how many returns they have",
+       "Tally of returns per product",
+       "For each product, how many return records are there?",
+       "Show the number of returns each product has",
+       "Product by product, how many returns?",
+       "How many separate returns came in for each product?",
+       "Return records counted per product",
+       "Products by number of returns"),
+      "SELECT p.name, COUNT(*) AS returns FROM returns r "
+      "JOIN products p ON p.product_id = r.product_id "
+      "GROUP BY p.name ORDER BY returns DESC"),
+
+    T("orders_by_employee",
+      ("How many orders has each salesperson taken?",
+       "Number of orders per employee",
+       "Order count by sales rep",
+       "How many orders did each account manager handle?",
+       "Count the orders for each member of the sales team",
+       "Which employees took the most orders, by count?",
+       "Tally the orders by salesperson",
+       "For each employee, how many orders are there?",
+       "Show the number of orders each sales rep looked after",
+       "Employee by employee, how many orders?",
+       "How many orders is each account manager responsible for?",
+       "Orders counted per employee",
+       "Employees by number of orders"),
+      "SELECT e.name, COUNT(*) AS orders FROM orders o "
+      "JOIN employees e ON e.employee_id = o.employee_id "
+      "GROUP BY e.name ORDER BY orders DESC"),
+
+    T("employee_with_most_orders",
+      ("Which employee took the most orders?",
+       "Who handled the largest number of orders?",
+       "Which sales rep has the most orders, by count?",
+       "Which account manager looks after the most orders?",
+       "Name the employee with the highest order count",
+       "Who on the sales team took the most orders?",
+       "Which salesperson has the largest number of orders?",
+       "By number of orders, who is our busiest salesperson?",
+       "Which employee's order count is highest?",
+       "Who processed the most orders for us?",
+       "Which member of the sales team has the most orders?",
+       "Top sales rep by number of orders",
+       "Employee with the most orders"),
+      "SELECT e.name, COUNT(*) AS orders FROM orders o "
+      "JOIN employees e ON e.employee_id = o.employee_id "
+      "GROUP BY e.name ORDER BY orders DESC LIMIT 1"),
+
+    T("purchase_orders_by_supplier",
+      ("How many purchase orders have we raised with each supplier?",
+       "Number of purchase orders per supplier",
+       "Purchase order count by supplier",
+       "Count the purchase orders for every supplier",
+       "Which suppliers have the most purchase orders, by count?",
+       "Tally of purchase orders by supplier",
+       "For each supplier, how many purchase orders are there?",
+       "Show the number of purchase orders each supplier received",
+       "Supplier by supplier, how many purchase orders?",
+       "How many orders have we placed with each supplier?",
+       "Purchase orders counted per supplier",
+       "How many separate purchase orders went to each supplier?",
+       "Suppliers by number of purchase orders"),
+      "SELECT s.name, COUNT(*) AS purchase_orders FROM purchase_orders po "
+      "JOIN suppliers s ON s.supplier_id = po.supplier_id "
+      "GROUP BY s.name ORDER BY purchase_orders DESC"),
+
+    T("supplier_with_most_purchase_orders",
+      ("Which supplier have we raised the most purchase orders with?",
+       "Which supplier has the most purchase orders?",
+       "Who do we place the most purchase orders with?",
+       "Name the supplier with the highest purchase order count",
+       "By number of purchase orders, which supplier is top?",
+       "Which supplier receives the largest number of purchase orders?",
+       "Which supplier's purchase order count is highest?",
+       "Top supplier by number of purchase orders",
+       "Who gets the most purchase orders from us?",
+       "Which supplier do we send the most purchase orders to?",
+       "Which supplier have we ordered from on the most occasions?",
+       "Supplier with the most purchase orders, by count",
+       "Supplier with the largest number of purchase orders"),
+      "SELECT s.name, COUNT(*) AS purchase_orders FROM purchase_orders po "
+      "JOIN suppliers s ON s.supplier_id = po.supplier_id "
+      "GROUP BY s.name ORDER BY purchase_orders DESC LIMIT 1"),
+
+    T("units_per_carrier",
+      ("How many units did each carrier ship?",
+       "Units shipped per carrier",
+       "Total units by carrier",
+       "Sum of units for every carrier",
+       "Break units shipped down by carrier",
+       "How many units has each carrier moved in total?",
+       "Unit totals per carrier",
+       "For each carrier, the total units shipped",
+       "Carrier by carrier, how many units went out?",
+       "Show the units each carrier delivered",
+       "List every carrier with its unit total",
+       "What quantity of units did each carrier handle?",
+       "Carriers by units shipped"),
+      "SELECT carrier, SUM(units) AS units FROM shipments "
+      "GROUP BY carrier ORDER BY units DESC"),
 ]
 
 
@@ -1881,8 +2015,12 @@ class Pair:
     rows: int = field(default=-1)
 
 
-def _dev(question: str, sql: str) -> bool:
-    digest = hashlib.sha1(f"{question}|{sql}".encode()).hexdigest()
+def _dev(question: str) -> bool:
+    """One pair in DEV_SHARE, by the person's words alone. Each question has
+    one SQL, so the words identify the pair; hashing the SQL too meant that
+    rewriting every date filter (third run) reshuffled dev, and five of
+    September's training pairs fell into it at once."""
+    digest = hashlib.sha1(question.encode()).hexdigest()
     return int(digest[:4], 16) % DEV_SHARE == 0
 
 
@@ -1902,6 +2040,9 @@ def build(verified: Callable[[str], bool] = lambda sql: True) -> list[Pair]:
             return                                    # the guard: never in any split
         if split == "dev" and normalise(question) in demo:
             split = "train"
+        # What step 3 does to every question at serving, done here to every
+        # training question: the same function, so they cannot differ.
+        question = dates.annotate(question)
         pairs.setdefault((question, sql), Pair(
             question=question, sql=sql, tables=tables_in(sql),
             template=template.name, split=split, kind=kind))
@@ -1933,7 +2074,7 @@ def build(verified: Callable[[str], bool] = lambda sql: True) -> list[Pair]:
                 if rows:
                     sql = rows[0][1]
                     add(question, sql, template,
-                        "dev" if _dev(question, sql) else "train", "trained")
+                        "dev" if _dev(question) else "train", "trained")
             if rows:
                 add(tested, rows[0][1], template, "test", "new phrasing")
             continue
@@ -1962,7 +2103,7 @@ def build(verified: Callable[[str], bool] = lambda sql: True) -> list[Pair]:
                     break
                 question = _fill(trained[(first + turn) % len(trained)], values)
                 add(question, sql, template,
-                    "dev" if _dev(question, sql) else "train", "trained")
+                    "dev" if _dev(question) else "train", "trained")
                 spent += 1
         for values, sql in rows[:TEST_COMBOS]:
             add(_fill(tested, values), sql, template, "test", "new phrasing")
@@ -1979,13 +2120,41 @@ def _one_sql_per_question(pairs: list[Pair]) -> list[Pair]:
     return [p for p in pairs if len(answers[normalise(p.question)]) == 1]
 
 
+_HALF_OPEN = re.compile(r"([\w.]+) >= '(\d{4}-\d{2}-\d{2})' AND \1 < '(\d{4}-\d{2}-\d{2})'")
+_UNDATED_WORDING = "the week of 16 March 2025"     # a full date: dates.py leaves it
+
+
+def date_mismatch(question: str, sql: str) -> str | None:
+    """Why a pair's dates disagree, or None. Every date range the SQL filters
+    on must be written in its question, exactly; a question may carry a range
+    its SQL does not use as dates (a sales target is stored by year and
+    quarter), but never the reverse. One wording is exempt: a full date,
+    which the resolver deliberately leaves as typed."""
+    if "BETWEEN" in sql.upper() and re.search(r"'\d{4}-\d{2}-\d{2}'", sql):
+        return "a date filter not written as >= start AND < end"
+    if _UNDATED_WORDING in question:
+        return None
+    written = set(dates.ranges(question))
+    for _column, start, end in _HALF_OPEN.findall(sql):
+        if (start, end) not in written:
+            return f"the SQL's range {start}..{end} is not in the question"
+    in_question = {day for pair in written for day in pair}
+    loose = set(re.findall(r"'(\d{4}-\d{2}-\d{2})'", sql)) - in_question
+    if loose:
+        return f"the SQL's dates {sorted(loose)} are not in the question"
+    return None
+
+
 def check(pairs: list[Pair]) -> None:
     """Refuse to write a training split that breaks a rule of step 2."""
     suggested = {normalise(q) for q in SUGGESTED}
     held_out = {t.name for t in TEMPLATES if t.holdout}
     for pair in pairs:
+        problem = date_mismatch(pair.question, pair.sql)
+        if problem:
+            raise SystemExit(f"{problem}: {pair.question!r} / {pair.sql}")
         if pair.split in ("train", "dev"):
-            if normalise(pair.question) in suggested:
+            if normalise(dates.strip(pair.question)) in suggested:
                 raise SystemExit(f"a suggested question of §11.4 is in {pair.split}: "
                                  f"{pair.question!r}")
             if pair.template in held_out:
