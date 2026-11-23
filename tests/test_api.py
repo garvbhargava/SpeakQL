@@ -692,6 +692,105 @@ def test_stage_3_gives_every_period_its_dates(client, asker):
     assert resolved(relative) == expected, "last quarter was left without dates"
 
 
+# ===================== a statement the database refuses (docs/decisions.md) ==
+
+class _ScriptedGemma:
+    """Gemma, scripted: writes `sql` when asked for SQL and a one-line
+    sentence when asked to explain. Counts the SQL requests."""
+
+    def __new__(cls, sql: str):
+        from core.llm_client import Completion, LLMClient  # noqa: PLC0415
+
+        class Scripted(LLMClient):
+            def __init__(self) -> None:
+                super().__init__(mode="local", model="gemma3:4b", endpoint="http://unused")
+                self.sql, self.sql_calls = sql, 0
+
+            def complete(self, prompt, *, temperature=0.0, max_tokens=512):
+                if "You explain a query result" in prompt:
+                    return Completion("The total is 220.", self.model, 1)
+                self.sql_calls += 1
+                return Completion(self.sql, self.model, 1)
+
+            def health(self) -> bool:
+                return True
+
+        return Scripted()
+
+
+@pytest.fixture
+def gemma():
+    installed = []
+
+    def install(sql: str):
+        installed.append(_ScriptedGemma(sql))
+        _app().state.llm = installed[-1]
+        return installed[-1]
+
+    yield install
+    _app().state.llm = None
+
+
+def _last_log_row(asker):
+    from db.entities import QueryLog  # noqa: PLC0415
+    with _app().state.sessions() as session:
+        return session.scalars(select(QueryLog).where(
+            QueryLog.connection_id == asker["connection_id"])
+            .order_by(QueryLog.id.desc())).first()
+
+
+# SQLite refuses a column it does not have, after the validator -- which is
+# not given the registry's columns on this path -- has passed the statement.
+REFUSED_BY_THE_DATABASE = "SELECT no_such_column FROM orders"
+
+
+def test_a_statement_the_database_refuses_goes_to_gemma_once(client, asker, gemma, caplog):
+    scripted = gemma("SELECT SUM(amount) AS total FROM orders")
+    with caplog.at_level("WARNING", logger="speakql.ask"):
+        response = _ask(client, asker, "total amount of orders", REFUSED_BY_THE_DATABASE)
+    answer = outcome(response)
+    assert answer["event"] == "answer"
+    assert answer["headline"] == "220"
+    assert answer["seal"]["route"] == "fallback"
+    assert answer["seal"]["escalated"] is True
+    assert answer["seal"]["confidence"] is None
+    assert scripted.sql_calls == 1
+    # The database's words are in the server log and nowhere in the response.
+    assert "no such column" in caplog.text
+    assert "no such column" not in response.text and "no_such_column" not in response.text
+    row = _last_log_row(asker)
+    assert (row.outcome, row.route, row.generator) == ("answered", "fallback", "gemma3:4b")
+    assert row.generated_sql == "SELECT SUM(amount) AS total FROM orders"
+    assert float(row.confidence) == 0.99, "CodeT5's confidence is kept (§12.1)"
+
+
+def test_when_gemmas_statement_fails_too_the_failure_is_stated(client, asker, gemma):
+    scripted = gemma("SELECT also_missing FROM orders")
+    response = _ask(client, asker, "total amount of orders", REFUSED_BY_THE_DATABASE)
+    answer = outcome(response)
+    assert answer["event"] == "error"
+    assert answer["code"] == "execution_failed"
+    assert scripted.sql_calls == 1, "one escalation, never a second"
+    assert "also_missing" not in response.text and "no such column" not in response.text
+    assert _last_log_row(asker).outcome == "failed"
+
+
+def test_gemmas_statement_is_validated_again(client, asker, gemma):
+    gemma("DELETE FROM orders")
+    answer = outcome(_ask(client, asker, "total amount of orders", REFUSED_BY_THE_DATABASE))
+    assert answer["event"] == "blocked"
+    assert (answer["layer"], answer["statement_kind"]) == (2, "DELETE")
+    with _app().state.engines.meta.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM orders")).scalar_one() == 4
+
+
+def test_without_gemma_a_refused_statement_is_a_stated_failure(client, asker):
+    answer = outcome(_ask(client, asker, "total amount of orders", REFUSED_BY_THE_DATABASE))
+    assert answer["event"] == "error"
+    assert answer["code"] == "execution_failed"
+    assert answer["retryable"] is True
+
+
 def test_asking_into_someone_elses_thread_is_refused(client, asker):
     first = outcome(_ask(client, asker, "total amount of orders by region", TOTALS))
     other = sign_in(client, "intruder@gmail.com")

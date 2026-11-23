@@ -153,6 +153,23 @@ def route(
                         f"{threshold:.2f}" if verdict.allowed else verdict.reason)
 
 
+def escalate(question: str, schema_text: str, permitted: Permitted, *,
+             fallback: Generator, attempts: list) -> RoutingResult:
+    """The primary's statement passed the validator and the database refused
+    it. The spec does not cover this (docs/decisions.md); it is treated like a
+    statement that failed validation (§5.2): the fallback writes it once, and
+    the same validator checks that. No second escalation after this one."""
+    second = _try(fallback, question, schema_text)
+    if second is None:
+        return RoutingResult(Route.UNAVAILABLE, None, None, attempts,
+                             note="the local query failed in the database and "
+                                  "the fallback generator is unreachable")
+    if not second.sql:
+        return _declined(second, attempts)
+    return _finish(second, permitted, Route.ESCALATED, attempts,
+                   note="the local query failed in the database")
+
+
 def _declined(candidate: Candidate, attempts: list) -> RoutingResult:
     attempts.append((candidate.generator, 0.0, "declined"))
     return RoutingResult(Route.CANNOT_ANSWER, candidate, None, attempts,

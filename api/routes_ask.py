@@ -59,7 +59,7 @@ from core.context_resolver import resolve as resolve_context
 from core.executor import OverlaySpec
 from core.explainer import explain
 from core.llm_client import LLMClient
-from core.router import Route, route
+from core.router import Route, escalate, route
 from core.schema_retriever import (
     Column, LexicalRetriever, complete_join_paths, context_for,
 )
@@ -430,42 +430,7 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     if routing.verdict is not None:
         entry.valid = routing.verdict.allowed
 
-    if routing.route is Route.UNAVAILABLE:
-        # Nothing was refused: there was nothing valid to run, and the
-        # fallback could not be asked. Saying "the validator refused this"
-        # would be a lie about which part of the system stopped.
-        entry.outcome = Outcome.FAILED
-        entry.refused_by = "fallback unavailable"
-        run.terminal = ("error", schemas.ErrorEvent(
-            code="fallback_unavailable",
-            message=("No query could be written: Gemma is not reachable, and "
-                     "the local model did not produce one that passed the "
-                     "safety check."),
-            retryable=True))
-        return
-
-    if routing.route is Route.CANNOT_ANSWER:
-        entry.outcome = Outcome.REFUSED
-        entry.refused_by = "the generator declined"
-        run.terminal = ("refusal", schemas.RefusalEvent(
-            reason=("The data in this database cannot answer that. This is not "
-                    "an error -- the question is fine, the data simply does not "
-                    "carry it."),
-            would_need="a table holding the thing you asked about"))
-        return
-
-    if routing.route is Route.REFUSED:
-        verdict = routing.verdict
-        entry.outcome = Outcome.BLOCKED
-        entry.reject_layer = 2
-        entry.refused_by = f"layer 2: {verdict.reason}" if verdict else "layer 2"
-        # The rule and the kind of statement -- never the statement, and
-        # never verdict.detail, which can quote it.
-        run.terminal = ("blocked", schemas.BlockedEvent(
-            rule=(verdict.refusal.value if verdict and verdict.refusal
-                  else "the generated statement was refused"),
-            layer=2,
-            statement_kind=verdict.statement_kind if verdict else None))
+    if _nothing_to_run(routing, entry, run):
         return
 
     local = codet5 is not None and routing.generator == codet5_name
@@ -482,11 +447,39 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     try:
         executor.assert_same_organisation(turn.org_id, connection.org_id)
         read_engine = engines.tenants.read(connection)
-        result = executor.execute(
-            read_engine, final_sql, permitted, max_rows=settings.max_rows,
-            expected_database=engines.tenants.expected_database(connection),
-            overlays=overlays,
-        )
+
+        def run_sql(sql: str):
+            return executor.execute(
+                read_engine, sql, permitted, max_rows=settings.max_rows,
+                expected_database=engines.tenants.expected_database(connection),
+                overlays=overlays,
+            )
+
+        try:
+            result = run_sql(final_sql)
+        except executor.DatabaseRejected as exc:
+            if not local or fallback is None:
+                raise
+            # CodeT5's statement passed the validator and the database still
+            # refused it. Not covered by the spec (docs/decisions.md): treated
+            # like a statement that failed validation (§5.2) -- Gemma once,
+            # validated again, and the seal says it escalated. The database's
+            # own words go to this log, never to the client.
+            log.warning("the database refused the local query; asking %s once: %s",
+                        fallback.name, executor.database_message(exc))
+            routing = escalate(question, schema, permitted, fallback=fallback,
+                               attempts=routing.attempts)
+            entry.generator = routing.generator if routing.candidate else None
+            entry.generated_sql = routing.sql or entry.generated_sql
+            if routing.verdict is not None:
+                entry.valid = routing.verdict.allowed
+            if routing.route is Route.UNAVAILABLE:
+                raise          # nothing else can be tried: the failure stands
+            if _nothing_to_run(routing, entry, run):
+                return         # Gemma declined, or its statement was blocked
+            local, entry.route = False, "fallback"
+            final_sql = routing.sql
+            result = run_sql(final_sql)   # refused again: the failure below
     except executor.StatementTimeout as exc:
         entry.outcome, entry.refused_by = Outcome.FAILED, "timeout"
         run.terminal = ("error", schemas.ErrorEvent(code="timeout", message=str(exc),
@@ -495,6 +488,7 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     except executor.ExecutionError as exc:
         # Fixed sentences only (executor._readable): a database error can
         # quote the statement, and that text goes to the log, not here.
+        log.warning("the query failed in the database: %s", executor.database_message(exc))
         entry.outcome, entry.refused_by = Outcome.FAILED, "execution"
         run.terminal = ("error", schemas.ErrorEvent(code="execution_failed",
                                                     message=str(exc), retryable=True))
@@ -550,6 +544,51 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
 
 
 # ============================================================= internals ====
+
+def _nothing_to_run(routing, entry, run: _Run) -> bool:
+    """Set the outcome when routing left no statement to run (§5.2): no
+    generator reachable, the generator declined, or layer 2 refused. True
+    when one of those happened."""
+    if routing.route is Route.UNAVAILABLE:
+        # Nothing was refused: there was nothing valid to run, and the
+        # fallback could not be asked. Saying "the validator refused this"
+        # would be a lie about which part of the system stopped.
+        entry.outcome = Outcome.FAILED
+        entry.refused_by = "fallback unavailable"
+        run.terminal = ("error", schemas.ErrorEvent(
+            code="fallback_unavailable",
+            message=("No query could be written: Gemma is not reachable, and "
+                     "the local model did not produce one that passed the "
+                     "safety check."),
+            retryable=True))
+        return True
+
+    if routing.route is Route.CANNOT_ANSWER:
+        entry.outcome = Outcome.REFUSED
+        entry.refused_by = "the generator declined"
+        run.terminal = ("refusal", schemas.RefusalEvent(
+            reason=("The data in this database cannot answer that. This is not "
+                    "an error -- the question is fine, the data simply does not "
+                    "carry it."),
+            would_need="a table holding the thing you asked about"))
+        return True
+
+    if routing.route is Route.REFUSED:
+        verdict = routing.verdict
+        entry.outcome = Outcome.BLOCKED
+        entry.reject_layer = 2
+        entry.refused_by = f"layer 2: {verdict.reason}" if verdict else "layer 2"
+        # The rule and the kind of statement -- never the statement, and
+        # never verdict.detail, which can quote it.
+        run.terminal = ("blocked", schemas.BlockedEvent(
+            rule=(verdict.refusal.value if verdict and verdict.refusal
+                  else "the generated statement was refused"),
+            layer=2,
+            statement_kind=verdict.statement_kind if verdict else None))
+        return True
+
+    return False
+
 
 def _stage(step: int) -> str:
     return _event("stage", schemas.StageEvent(step=step, name=STEPS[step - 1]))
