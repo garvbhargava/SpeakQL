@@ -373,15 +373,18 @@ curl http://localhost:8000/api/health
 ```json
 {
   "status": "ok",
-  "version": "0.2.0",
-  "databases": { "meta": "ok", "read": "ok", "write": "ok", "edits": "ok", "uploads": "ok" },
-  "llm": { "mode": "local", "model": "gemma3:4b", "reachable": "yes" }
+  "models_ready": { "generator": true, "retriever": true },
+  "fallback_reachable": true,
+  "version": "0.3.0"
 }
 ```
 
-Health reports **per-role** status rather than one boolean, because *"the API
-is up"* and *"the read path can reach the warehouse"* are different facts, and
-the second is the one that breaks.
+Health answers 200 whenever the API is taking requests and says in the body
+what is ready (§10.5). `status` is `degraded` when any database role cannot be
+reached — which role goes to the log, not to an unauthenticated caller.
+`models_ready` says which trained model is loaded, and `fallback_reachable`
+whether Gemma answers right now: it is asked on every call, never remembered
+from startup.
 
 ### Running Gemma locally
 
@@ -443,7 +446,7 @@ speakql.mail: SIGN-IN CODE for you@company.com is 418902
 
 ## API
 
-24 routes, plus `/api/health`. Full OpenAPI at `http://localhost:8000/docs`.
+29 routes, plus `/api/health`. Full OpenAPI at `http://localhost:8000/docs`.
 
 | Method | Route | What |
 |---|---|---|
@@ -487,6 +490,7 @@ harder to find.
 | `LLM_MODE` | `local` | `local` or `hosted` |
 | `LLM_MODEL` | `gemma3:4b` | The only place a model is named |
 | `CONFIDENCE_THRESHOLD` | `0.55` | Below this, escalate to the fallback |
+| `RETRIEVAL_MIN_SIMILARITY` | `0.30` | Below this cosine for the best table, the question is refused at step 4 (chosen on the development split only) |
 | `FREE_EMAIL_MODE` | `personal_workspace` | `personal_workspace`, `invite_only`, `blocked` |
 | `STATEMENT_TIMEOUT_MS` | `10000` | Hard stop on any query |
 | `MAX_ROWS` | `5000` | Row cap |
