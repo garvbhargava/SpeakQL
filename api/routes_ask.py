@@ -129,7 +129,11 @@ def ask(
 
         # -- 3. make a follow-up self-contained -----------------------------
         history = _recent_questions(session, principal, body.thread_id)
-        resolved = resolve_context(body.question, history)
+        # Periods get explicit dates here; "last quarter" counts from this
+        # warehouse's own CURRENT_DATE (core/dates.py).
+        resolved = resolve_context(
+            body.question, history,
+            warehouse=lambda: engines.tenants.read(granted.connection))
         question = resolved.question
 
         # -- 4. which tables ------------------------------------------------
