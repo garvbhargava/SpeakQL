@@ -16,6 +16,7 @@ import pytest
 from core.validator import (
     Permitted, Refusal, enforce_limit, null_companion, validate,
 )
+from scripts.seed_warehouse import TABLES
 
 PERMITTED = Permitted(
     tables=frozenset({
@@ -164,6 +165,119 @@ def test_viewer_refused_a_non_public_column():
     assert not verdict.allowed
     assert verdict.refusal is Refusal.FORBIDDEN_COLUMN
     assert "unit_cost" in verdict.detail
+
+
+# ====================================== every column exists (§6.1) ======
+
+# The registry's columns for the tables above, as the caller passes them.
+COLUMNS = frozenset(
+    f"{table}.{column}"
+    for table in PERMITTED.tables
+    for column in TABLES[table.split(".", 1)[1]]
+)
+CHECKED = Permitted(tables=PERMITTED.tables, public_columns=PERMITTED.public_columns,
+                    columns=COLUMNS)
+
+
+@pytest.mark.parametrize("sql", ACCEPTED + [
+    "SELECT region_name AS r, COUNT(*) AS n FROM regions GROUP BY r ORDER BY n DESC",
+    "SELECT o.order_id FROM orders o JOIN customers c USING (customer_id)",
+    "SELECT EXTRACT(YEAR FROM order_date) AS y, SUM(amount) FROM orders GROUP BY 1",
+    "SELECT x.a FROM (SELECT amount AS a FROM orders) x WHERE x.a > 10",
+    "SELECT COUNT(*) FROM order_items",
+], ids=lambda s: s[:44])
+def test_columns_the_registry_holds_are_accepted(sql):
+    verdict = validate(sql, CHECKED)
+    assert verdict.allowed, f"wrongly refused: {verdict.reason}"
+
+
+@pytest.mark.parametrize("sql", [
+    # The shape that reached the database on 24 Nov 2026 and failed there:
+    # a date column asked of a table that does not have one.
+    "SELECT date_trunc('month', order_date), SUM(qty * unit_price) FROM order_items GROUP BY 1",
+    "SELECT c.amount FROM customers c",                           # a real column, wrong table
+    "SELECT region FROM regions",                                 # misspelt
+    "SELECT order_id FROM orders WHERE total > 10",               # in WHERE
+    "SELECT order_id FROM orders ORDER BY revenue",               # in ORDER BY
+    "WITH t AS (SELECT price FROM products) SELECT price FROM t",  # inside a CTE
+    "SELECT y FROM (SELECT amount AS a FROM orders) s",           # not an output of the subquery
+    "SELECT region_name FROM products AS region_name",            # a whole row, not a column
+], ids=lambda s: s[:44])
+def test_a_column_the_registry_does_not_hold_is_refused(sql):
+    verdict = validate(sql, CHECKED)
+    assert not verdict.allowed
+    assert verdict.refusal is Refusal.UNKNOWN_COLUMN
+    assert verdict.detail, "the reason goes to query_log"
+
+
+def test_the_column_refusal_does_not_say_which_column():
+    """Like an unknown table: the rule a person sees never names the column,
+    so what exists cannot be discovered by asking (§6.1)."""
+    verdict = validate("SELECT secret_margin FROM products", CHECKED)
+    assert "secret_margin" not in verdict.refusal.value
+    assert "secret_margin" in verdict.detail
+
+
+def test_without_registry_columns_the_column_check_does_not_run():
+    assert validate("SELECT region FROM regions", PERMITTED).allowed
+
+
+# ================================== viewers, through every SQL shape ======
+# A viewer reads only public columns (§3, §11.4). In the seed every column of
+# a viewer's five tables is public, and no route changes that, so these build
+# the case that would matter: an owner has made products.unit_cost and
+# products.name private, while categories.name stays public.
+
+_READABLE = ("products", "categories", "regions")
+_PRIVATE = {("products", "unit_cost"), ("products", "name")}
+SHAPED_VIEWER = Permitted(
+    tables=frozenset(f"public.{t}" for t in _READABLE),
+    public_columns=frozenset(c for t in _READABLE for c in TABLES[t] if (t, c) not in _PRIVATE),
+    public_only=True,
+    columns=frozenset(f"public.{t}.{c}" for t in _READABLE for c in TABLES[t]),
+)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT unit_cost FROM products",
+    "SELECT p.unit_cost AS sku FROM products p",                    # an alias hides it
+    "SELECT * FROM products",
+    "SELECT p.* FROM products p",
+    "SELECT x FROM (SELECT unit_cost AS x FROM products) s",        # subquery
+    "WITH c AS (SELECT unit_cost FROM products) SELECT unit_cost FROM c",
+    "WITH c(x) AS (SELECT unit_cost FROM products) SELECT x FROM c",
+    "SELECT sku, (SELECT q.unit_cost FROM products q WHERE q.product_id = p.product_id) "
+    "FROM products p",
+    "SELECT sku FROM products WHERE unit_cost > 100",               # used, not shown
+    "SELECT sku FROM products ORDER BY unit_cost DESC",
+    "SELECT p.sku FROM products p JOIN order_items i ON i.product_id = p.product_id",
+    "SELECT region_name FROM products AS region_name",              # the whole row
+    "SELECT to_jsonb(region_name) FROM products region_name",
+    "SELECT row_to_json(p) FROM products p",
+    "SELECT (p).unit_cost FROM products p",
+], ids=lambda s: s[:44])
+def test_a_viewer_cannot_reach_a_private_column_through_any_shape(sql):
+    assert not validate(sql, SHAPED_VIEWER).allowed
+
+
+def test_a_viewer_reads_the_public_columns():
+    assert validate("SELECT sku, category_id FROM products", SHAPED_VIEWER).allowed
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "found 24 Nov 2026, not fixed: public columns are kept as bare names, so "
+    "categories.name being public lets products.name through. Not reachable "
+    "today (no private column in a readable table); fix awaits approval"))
+@pytest.mark.parametrize("sql", ["SELECT name FROM products", "SELECT p.name FROM products p"])
+def test_a_private_column_named_like_a_public_one_is_refused(sql):
+    assert not validate(sql, SHAPED_VIEWER).allowed
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "found 24 Nov 2026, not fixed: the star check also matches COUNT(*), so a "
+    "viewer cannot count rows. A false refusal, not a leak; fix awaits approval"))
+def test_a_viewer_may_count_rows():
+    assert validate("SELECT COUNT(*) FROM products", SHAPED_VIEWER).allowed
 
 
 # ============================================================== shape ======

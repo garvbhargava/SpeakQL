@@ -121,6 +121,16 @@ def test_every_gold_sql_passes_the_validator(built):
         assert verdict.allowed, (sql, verdict.reason)
 
 
+def test_every_gold_sql_names_only_columns_the_registry_holds(built):
+    """§6.1's column check refuses none of the statements the models learn
+    from: it can only catch a column the generator invented."""
+    checked = Permitted(tables=PERMITTED.tables, columns=frozenset(
+        f"public.{table}.{column}" for table, columns in TABLES.items() for column in columns))
+    for sql in {row["sql"] for row in _both(built)}:
+        verdict = validate(sql, checked)
+        assert verdict.allowed, (sql, verdict.reason)
+
+
 def test_no_question_mentions_churn_cancellations_or_harbor(built):
     for row in _both(built):
         lowered = row["question"].lower()

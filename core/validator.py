@@ -25,6 +25,7 @@ from enum import Enum
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.qualify import qualify
 
 DIALECT = "postgres"
 
@@ -39,6 +40,7 @@ class Refusal(str, Enum):
     WRITE_OPERATION = "the statement writes, and this path only reads"
     DDL = "the statement changes the schema"
     UNKNOWN_TABLE = "the statement names a table that is not in this organisation"
+    UNKNOWN_COLUMN = "the statement names a column that is not in this organisation"
     FORBIDDEN_TABLE = "the statement names a table this person may not read"
     FORBIDDEN_COLUMN = "the statement names a column this person may not read"
     SYSTEM_CATALOGUE = "the statement reads a system catalogue"
@@ -105,11 +107,15 @@ class Permitted:
     `tables` is fully qualified, lowercased `schema.table`.
     `public_only` is True for a viewer grant: they may read only the columns
     marked is_public in the schema registry.
+    `columns` is every registry column of those tables, as lowercased
+    `schema.table.column`. When it is given, every column the statement
+    names must be one of them (§6.1); None leaves columns unchecked.
     """
 
     tables: frozenset[str]
     public_columns: frozenset[str] = frozenset()
     public_only: bool = False
+    columns: frozenset[str] | None = None
 
 
 def _qualified(table: exp.Table) -> str:
@@ -229,6 +235,19 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
             statement_kind=kind,
         )
 
+    # --- every column exists (§6.1) ----------------------------------------
+    # Each column is resolved to the table it comes from -- through aliases,
+    # CTEs, subqueries and stars -- against the registry. A column no table
+    # holds is refused here instead of failing in the database, and it gets
+    # the same wording as an unknown table, for the same reason.
+    if permitted.columns is not None:
+        missing = _unresolved_column(tree, permitted.columns)
+        if missing:
+            return Verdict(
+                False, Refusal.UNKNOWN_COLUMN, missing, tuple(sorted(referenced)),
+                statement_kind=kind,
+            )
+
     # --- viewer: public columns only ---------------------------------------
     if permitted.public_only:
         star = any(isinstance(n, exp.Star) for n in tree.find_all(exp.Star))
@@ -270,6 +289,23 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
         notes=notes,
         statement_kind=kind,
     )
+
+
+def _unresolved_column(tree: exp.Expression, columns: frozenset[str]) -> str:
+    """Why a column could not be resolved against the registry, or "" when
+    every column resolves. Anything that cannot be checked counts as
+    unresolved: this fails closed."""
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for qualified in columns:
+        schema_name, table, column = qualified.split(".", 2)
+        schema.setdefault(schema_name, {}).setdefault(table, {})[column] = "TEXT"
+    try:
+        qualify(tree.copy(), schema=schema, dialect=DIALECT,
+                validate_qualify_columns=True, quote_identifiers=False,
+                identify=False, infer_schema=False)
+    except Exception as exc:  # noqa: BLE001 - sqlglot raises several types
+        return str(exc).splitlines()[0][:200] or type(exc).__name__
+    return ""
 
 
 _KIND_NAMES = {
