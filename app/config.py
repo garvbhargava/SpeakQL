@@ -87,12 +87,38 @@ class Settings:
     max_rows: int
     invite_ttl_hours: int
 
-    # --- rate limits (§7.3, §7.4) -------------------------------------------
+    # --- rate limits (§10.8; RATE_ names, §13.1) ----------------------------
     rate_ask_per_hour: int
-    rate_upload_per_day: int
     rate_export_per_hour: int
     rate_codes_per_address_hour: int
     rate_codes_per_ip_hour: int
+    rate_ask_per_org_hour: int = 600
+    rate_upload_per_org_hour: int = 20
+    rate_correct_per_person_hour: int = 120
+
+    # --- credentials at rest (§13.1 "Connections") ---------------------------
+    # Its own key, no longer derived from SECRET_KEY: rotating the JWT
+    # signing key must not make every stored credential unreadable, and one
+    # leaked secret must not open both. Required by load(); the default here
+    # only lets tests build a Settings by hand.
+    encryption_key: str = ""
+
+    # --- sessions and one-time codes (§3.5, §13.1) ---------------------------
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    otp_signup_ttl_seconds: int = 600
+    otp_login_ttl_seconds: int = 300
+    otp_max_attempts: int = 5
+    otp_max_failed_codes: int = 5
+    otp_lockout_minutes: int = 15
+    otp_resend_cooldown_seconds: int = 60
+
+    # --- retrieval refusal (§4.1 step 4) --------------------------------------
+    # Below this cosine between the question and the best-matching table,
+    # nothing in the database is relevant and the question is refused. Chosen
+    # on the development split only: no dev question falls below it (lowest
+    # 0.327); the test split and the hand-written set were not used.
+    retrieval_min_similarity: float = 0.30
 
     warnings: tuple[str, ...] = field(default=(), compare=False)
 
@@ -154,6 +180,18 @@ def load() -> Settings:
     if not 0.0 < threshold < 1.0:
         raise ConfigError(f"CONFIDENCE_THRESHOLD must sit between 0 and 1, got {threshold}")
 
+    retrieval_floor = _float("RETRIEVAL_MIN_SIMILARITY", 0.30)
+    if not -1.0 <= retrieval_floor < 1.0:
+        raise ConfigError("RETRIEVAL_MIN_SIMILARITY is a cosine: from -1 up to 1, "
+                          f"got {retrieval_floor}")
+
+    encryption_key = _require("ENCRYPTION_KEY")
+    if encryption_key == os.environ.get("SECRET_KEY", "").strip():
+        raise ConfigError(
+            "ENCRYPTION_KEY must differ from SECRET_KEY: one protects stored "
+            "credentials, the other signs sessions"
+        )
+
     if os.environ.get("SPEAKQL_OWNER_DSN"):
         # Present in the environment is fine -- bootstrap.sh needs it. Loading
         # it into the API is not, and this module never does.
@@ -183,10 +221,22 @@ def load() -> Settings:
         max_rows=_int("MAX_ROWS", 5_000),
         invite_ttl_hours=_int("INVITE_TTL_HOURS", 168),
         rate_ask_per_hour=_int("RATE_ASK_PER_HOUR", 60),
-        rate_upload_per_day=_int("RATE_UPLOAD_PER_DAY", 20),
+        rate_ask_per_org_hour=_int("RATE_ASK_PER_ORG_HOUR", 600),
+        rate_upload_per_org_hour=_int("RATE_UPLOAD_PER_ORG_HOUR", 20),
         rate_export_per_hour=_int("RATE_EXPORT_PER_HOUR", 30),
+        rate_correct_per_person_hour=_int("RATE_CORRECT_PER_PERSON_HOUR", 120),
         rate_codes_per_address_hour=_int("RATE_CODES_PER_ADDRESS_HOUR", 10),
         rate_codes_per_ip_hour=_int("RATE_CODES_PER_IP_HOUR", 30),
+        encryption_key=encryption_key,
+        retrieval_min_similarity=retrieval_floor,
+        access_token_minutes=_int("ACCESS_TOKEN_MINUTES", 15),
+        refresh_token_days=_int("REFRESH_TOKEN_DAYS", 7),
+        otp_signup_ttl_seconds=_int("OTP_SIGNUP_TTL_SECONDS", 600),
+        otp_login_ttl_seconds=_int("OTP_LOGIN_TTL_SECONDS", 300),
+        otp_max_attempts=_int("OTP_MAX_ATTEMPTS", 5),
+        otp_max_failed_codes=_int("OTP_MAX_FAILED_CODES", 5),
+        otp_lockout_minutes=_int("OTP_LOCKOUT_MINUTES", 15),
+        otp_resend_cooldown_seconds=_int("OTP_RESEND_COOLDOWN_SECONDS", 60),
         warnings=tuple(warnings),
     )
 

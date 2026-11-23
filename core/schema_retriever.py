@@ -73,10 +73,21 @@ class Scored:
     # True when retrieval did not choose this table: a join has to pass
     # through it to connect two tables that retrieval did choose.
     bridge: bool = False
+    # Model A's raw cosine (-1..1) for this table, before the MIN_SENT floor
+    # lifts the top three. None from lexical retrieval, which has no
+    # comparable score.
+    similarity: float | None = None
 
     @property
     def above_cutoff(self) -> bool:
         return self.score >= CUTOFF
+
+
+def top_similarity(scored: list[Scored]) -> float | None:
+    """How closely the best table matches the question (§4.1 step 4). Below
+    RETRIEVAL_MIN_SIMILARITY nothing in the database is relevant and the
+    question is refused; None when retrieval was lexical."""
+    return max((s.similarity for s in scored if s.similarity is not None), default=None)
 
 
 class Retriever(ABC):
@@ -320,7 +331,8 @@ class EmbeddingRetriever(Retriever):
                 score = max(score, CUTOFF)               # always sent
             elif similarity < best - self.MARGIN:
                 score = 0.0                              # below CUTOFF: not sent
-            out.append(Scored(table, score, by_table[table]))
+            out.append(Scored(table, score, by_table[table],
+                              similarity=round(similarity, 4)))
         return out
 
 
@@ -408,7 +420,7 @@ def _capped(scored: list[Scored]) -> list[Scored]:
         if item.above_cutoff:
             sent += 1
             if sent > MAX_SENT:
-                item = Scored(item.table, 0.0, item.columns, item.bridge)
+                item = Scored(item.table, 0.0, item.columns, item.bridge, item.similarity)
         out.append(item)
     return out
 

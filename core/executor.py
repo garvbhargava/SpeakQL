@@ -46,6 +46,21 @@ class StatementTimeout(ExecutionError):
     pass
 
 
+class DatabaseRejected(ExecutionError):
+    """The statement passed validation and the database still refused it: a
+    column it cannot group by, a type it cannot compare. Not a safety
+    refusal -- those are raised as plain ExecutionError -- so the router may
+    ask the fallback once (decision recorded in docs/decisions.md)."""
+
+
+def database_message(exc: BaseException) -> str:
+    """The database's own words for a failure, for the server log only. It
+    can quote the statement, so it never goes into a response."""
+    cause = exc.__cause__ or exc
+    text = str(getattr(cause, "orig", None) or cause).strip()
+    return text.splitlines()[0][:300] if text else type(cause).__name__
+
+
 @dataclass
 class Result:
     columns: list[str]
@@ -173,7 +188,9 @@ def execute(
         # If this ever fires, something above the executor rewrote a statement
         # after it was approved. That is a bug worth a loud log line.
         log.error("post-validation refusal, statement was altered: %s", recheck.reason)
-        raise ExecutionError(f"refused at execution: {recheck.reason}")
+        # A fixed sentence: the reason can quote the statement (§10.6).
+        raise ExecutionError("refused at execution: the query did not pass the "
+                             "safety check a second time")
 
     # The overlay is applied AFTER validation, by this module, and only ever
     # the caller's own -- so a statement naming member_edits directly is
@@ -209,9 +226,9 @@ def execute(
             raise StatementTimeout(
                 f"the query was stopped after {elapsed} ms"
             ) from exc
-        raise ExecutionError(_readable(message)) from exc
+        raise DatabaseRejected(_readable(message)) from exc
     except SQLAlchemyError as exc:
-        raise ExecutionError(_readable(str(exc))) from exc
+        raise DatabaseRejected(_readable(str(exc))) from exc
 
     elapsed = int((time.monotonic() - started) * 1000)
     truncated = len(fetched) > max_rows

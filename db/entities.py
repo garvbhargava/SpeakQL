@@ -201,6 +201,10 @@ class EditableTable(Base):
     schema_name: Mapped[str] = mapped_column(Text, nullable=False)
     table_name: Mapped[str] = mapped_column(Text, nullable=False)
     pk_column: Mapped[str] = mapped_column(Text, nullable=False)
+    # False once an owner marks the table read-only (§10.2). The row stays:
+    # it still records the key, and the mark survives a reindex.
+    editable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    marked_by: Mapped[Optional[int]] = mapped_column(ForeignKey("people.id"))
 
     __table_args__ = (UniqueConstraint("connection_id", "schema_name", "table_name"),)
 
@@ -262,15 +266,22 @@ class Thread(Base):
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[dt.datetime] = _now()
+    updated_at: Mapped[dt.datetime] = _now()
 
 
 class Message(Base):
+    """One turn. There is no sql column, deliberately: the generated SQL is
+    kept in query_log.generated_sql and nowhere a thread is served from."""
+
     __tablename__ = "messages"
 
     id: Mapped[int] = _pk()
     thread_id: Mapped[int] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"))
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"))
     question: Mapped[str] = mapped_column(Text, nullable=False)
+    resolved_question: Mapped[Optional[str]] = mapped_column(Text)
+    # The terminal event the person was shown: {"event": ..., "data": ...}.
+    answer: Mapped[Optional[dict]] = mapped_column(JSONColumn)
     created_at: Mapped[dt.datetime] = _now()
 
 
@@ -281,6 +292,13 @@ class Clarification(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"))
     options: Mapped[list] = mapped_column(JSONColumn, nullable=False)
     chosen: Mapped[Optional[str]] = mapped_column(Text)
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # What /clarify resumes from: the question as resolved at step 3, and the
+    # database and persona it was asked on.
+    question: Mapped[Optional[str]] = mapped_column(Text)
+    connection_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("connections.id", ondelete="CASCADE"))
+    persona: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = _now()
 
 
@@ -291,9 +309,31 @@ class Feedback(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"))
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"))
     rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # -1 | 1
+    comment: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = _now()
 
     __table_args__ = (UniqueConstraint("message_id", "person_id"),)
+
+
+class OtpCode(Base):
+    """A one-time code, stored only as its hash (§3.5, §11.1)."""
+
+    __tablename__ = "otp_codes"
+
+    id: Mapped[int] = _pk()
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)  # signup | login
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    invitation_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("invitations.id", ondelete="CASCADE"))
+    created_at: Mapped[dt.datetime] = _now()
+
+    __table_args__ = (
+        UniqueConstraint("email", "purpose"),
+        CheckConstraint("purpose IN ('signup','login')", name="otp_purpose"),
+    )
 
 
 class OtpAttempt(Base):
@@ -301,7 +341,7 @@ class OtpAttempt(Base):
 
     id: Mapped[int] = _pk()
     email: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
-    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[dt.datetime] = _now()
 
@@ -326,6 +366,14 @@ class QueryLog(Base):
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer)
     row_count: Mapped[Optional[int]] = mapped_column(Integer)
     refused_by: Mapped[Optional[str]] = mapped_column(Text)
+    # §12.1, v6.1
+    resolved_question: Mapped[Optional[str]] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(Text, nullable=False, default="read")
+    persona: Mapped[Optional[str]] = mapped_column(Text)
+    clarified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    used_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    valid: Mapped[Optional[bool]] = mapped_column(Boolean)
+    reject_layer: Mapped[Optional[int]] = mapped_column(SmallInteger)
     created_at: Mapped[dt.datetime] = _now()
 
 
@@ -344,6 +392,8 @@ class EditLog(Base):
     after_value: Mapped[Optional[str]] = mapped_column(Text)
     note: Mapped[Optional[str]] = mapped_column(Text)
     via_merge_id: Mapped[Optional[int]] = mapped_column(ForeignKey("merge_requests.id"))
+    # Set on an undo: the change it reverses (§12.4).
+    undo_of: Mapped[Optional[int]] = mapped_column(ForeignKey("edit_log.id"))
     created_at: Mapped[dt.datetime] = _now()
 
 

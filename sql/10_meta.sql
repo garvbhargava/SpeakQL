@@ -138,6 +138,12 @@ CREATE TABLE IF NOT EXISTS editable_tables (
     UNIQUE (connection_id, schema_name, table_name)
 );
 
+-- An owner can mark a table read-only (POST /api/org/tables/readonly, §10.2).
+-- The row stays -- it still records the key -- and core/edit_validator.py
+-- refuses corrections while editable is false. marked_by is who said so.
+ALTER TABLE editable_tables ADD COLUMN IF NOT EXISTS editable BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE editable_tables ADD COLUMN IF NOT EXISTS marked_by BIGINT NULL REFERENCES people (id);
+
 -- --------------------------------------------------------- member_edits ----
 CREATE TABLE IF NOT EXISTS member_edits (
     id             BIGSERIAL PRIMARY KEY,
@@ -190,6 +196,9 @@ CREATE TABLE IF NOT EXISTS threads (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- §11.1: a thread list is ordered by its last turn, not its first.
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS messages (
     id          BIGSERIAL PRIMARY KEY,
     thread_id   BIGINT      NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
@@ -198,6 +207,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- §11.1: each turn as typed (question) and as understood (resolved_question),
+-- and the terminal event the person was shown (answer), so a thread can be
+-- reopened. There is deliberately no sql column here: the generated SQL is
+-- kept in query_log.generated_sql only, and nothing that serves a thread can
+-- reach it.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS resolved_question TEXT NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS answer JSONB NULL;
+
 CREATE TABLE IF NOT EXISTS clarifications (
     id          BIGSERIAL PRIMARY KEY,
     message_id  BIGINT      NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
@@ -205,6 +222,15 @@ CREATE TABLE IF NOT EXISTS clarifications (
     chosen      TEXT        NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- What POST /api/ask/{id}/clarify resumes from (§10.4): which round this is
+-- (CLARIFY_MAX_ROUNDS=1), the question as resolved at step 3, and the
+-- database and persona it was asked on.
+ALTER TABLE clarifications ADD COLUMN IF NOT EXISTS round INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE clarifications ADD COLUMN IF NOT EXISTS question TEXT NULL;
+ALTER TABLE clarifications ADD COLUMN IF NOT EXISTS connection_id BIGINT NULL
+    REFERENCES connections (id) ON DELETE CASCADE;
+ALTER TABLE clarifications ADD COLUMN IF NOT EXISTS persona TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS feedback (
     id          BIGSERIAL PRIMARY KEY,
@@ -215,14 +241,46 @@ CREATE TABLE IF NOT EXISTS feedback (
     UNIQUE (message_id, person_id)
 );
 
+ALTER TABLE feedback ADD COLUMN IF NOT EXISTS comment TEXT NULL;
+
+-- ------------------------------------------------------- one-time codes ----
+-- §3.5 and §11.1. A code is stored only as its hash, compared in constant
+-- time, deleted on use, and lives here rather than in the API's memory, so a
+-- restart does not invalidate a code somebody is about to type. A new code
+-- for the same address and purpose replaces the old one. invitation_id
+-- carries an invitation from signup to verify.
+CREATE TABLE IF NOT EXISTS otp_codes (
+    id             BIGSERIAL PRIMARY KEY,
+    email          TEXT        NOT NULL,
+    purpose        TEXT        NOT NULL CHECK (purpose IN ('signup', 'login')),
+    code_hash      TEXT        NOT NULL,
+    expires_at     TIMESTAMPTZ NOT NULL,
+    attempts       INTEGER     NOT NULL DEFAULT 0,
+    invitation_id  BIGINT      NULL REFERENCES invitations (id) ON DELETE CASCADE,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (email, purpose)
+);
+
+-- The lockout counter (§3.5: five failed codes in a row, fifteen minutes).
 CREATE TABLE IF NOT EXISTS otp_attempts (
     id            BIGSERIAL PRIMARY KEY,
     email         TEXT        NOT NULL,
-    failures      INTEGER     NOT NULL DEFAULT 0,
+    failed_count  INTEGER     NOT NULL DEFAULT 0,
     locked_until  TIMESTAMPTZ NULL,
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (email)
 );
+
+-- A database created before v6.1 named the counter `failures`. Renamed in
+-- place, so the counts it holds are kept.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'otp_attempts' AND column_name = 'failures') THEN
+        ALTER TABLE otp_attempts RENAME COLUMN failures TO failed_count;
+    END IF;
+END
+$$;
 
 -- ----------------------------------------------------------- the 3 logs ----
 -- Each has exactly one writer. query_log gets a row on EVERY path -- answered,
@@ -256,6 +314,18 @@ CREATE TABLE IF NOT EXISTS query_log (
 -- bootstrap fail on the line.
 ALTER TABLE query_log ADD COLUMN IF NOT EXISTS generator TEXT NULL;
 
+-- §12.1, v6.1. route is now local, fallback or none (none: nothing was
+-- generated, including a rate-limited request, §10.8). mode is read or
+-- correct; every accuracy figure is computed over mode = 'read' AND
+-- used_pending = false. reject_layer is the safety layer that fired.
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS resolved_question TEXT NULL;
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'read';
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS persona TEXT NULL;
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS clarified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS used_pending BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS valid BOOLEAN NULL;
+ALTER TABLE query_log ADD COLUMN IF NOT EXISTS reject_layer SMALLINT NULL;
+
 CREATE INDEX IF NOT EXISTS query_log_org_idx ON query_log (org_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS edit_log (
@@ -273,6 +343,10 @@ CREATE TABLE IF NOT EXISTS edit_log (
     via_merge_id   BIGINT      NULL REFERENCES merge_requests (id),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- An undo is a second row pointing at the change it reverses (§12.4):
+-- append-only, nothing is ever deleted.
+ALTER TABLE edit_log ADD COLUMN IF NOT EXISTS undo_of BIGINT NULL REFERENCES edit_log (id);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id          BIGSERIAL PRIMARY KEY,

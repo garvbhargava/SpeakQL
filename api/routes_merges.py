@@ -1,4 +1,4 @@
-"""Corrections and the merge queue (Backend Plan §10).
+"""Corrections, undo and the merge queue (§7, §10.5).
 
 The asymmetry this file implements, stated plainly because it is the whole
 design: **an owner's correction writes the real table immediately; a member's
@@ -11,169 +11,236 @@ while still letting the person who spotted the gap fix it where they stand.
 
 Every warehouse engine here comes from `engines.tenants`, built from the
 connection the correction is about. An owner's write therefore lands in their
-own warehouse and cannot land in anybody else's — which the first version of
-this file, holding one write engine bound to one DSN, could not promise.
+own warehouse and cannot land in anybody else's.
+
+Each correction and undo writes one query_log row with mode = 'correct'
+(§12.1), whatever its outcome, in a session of its own so that a refusal's
+rollback does not take it away.
 """
 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Request, status
 from sqlalchemy import select, text
 
 from api import schemas
-from app.deps import EnginesDep, MailerDep, PrincipalDep, SessionDep
-from app.object_access import resolve_merge_request
+from app.deps import EnginesDep, LimiterDep, MailerDep, PrincipalDep, SessionDep
+from app.errors import ApiError
+from app.object_access import resolve_merge_request, resolve_own_change
+from app.ratelimit import Limited
 from app.rbac import Action, Denied, require, resolve_connection
 from core import merge as merge_core
 from core.edit_validator import (
-    EditContext, EditRequest, assert_single_row, compose_update, validate_edit,
+    EditContext, EditRequest, _safe_identifier, assert_single_row,
+    compose_update, validate_edit,
 )
 from db.edits_engine import sync_rows
 from db.entities import (
     Connection, EditableTable, MemberEdit, MergeRequest, Person, SchemaColumn,
 )
 from db.tenant_engine import WriteNotSupported
-from logs import edit_log
+from logs import edit_log, query_log
+from logs.query_log import Outcome
 
 log = logging.getLogger("speakql.merges")
 
 router_api = APIRouter(prefix="/api", tags=["corrections"])
 
+EDIT_LAYER = 4   # §6: the edit validator is safety layer 4
 
-@router_api.post("/rows/edit", response_model=schemas.EditResult)
-def propose_edit(body: schemas.ProposeEdit, principal: PrincipalDep,
-                 session: SessionDep, engines: EnginesDep,
-                 mailer: MailerDep) -> schemas.EditResult:
+
+@router_api.post("/rows/correct", response_model=schemas.CorrectOut)
+def correct(body: schemas.CorrectIn, request: Request, principal: PrincipalDep,
+            session: SessionDep, engines: EnginesDep, limiter: LimiterDep,
+            mailer: MailerDep) -> schemas.CorrectOut:
     """One entry point for both paths. Where the write lands is the only
     difference, and the validator runs identically for both."""
+    schema_name, table_name = _split_table(body.table)
+    pk_value = str(body.pk_value)
+    after = None if body.value is None else str(body.value)
 
-    granted = resolve_connection(session, principal, body.connection_id)
-    require(Action.CORRECT_VALUE, principal, granted)
-    connection = granted.connection
+    with _logged(request, principal, body.connection_id,
+                 f"correct {body.table}.{body.column} where "
+                 f"{body.pk_column} = {pk_value}") as entry:
+        _limit(limiter, principal, entry)
+        granted = resolve_connection(session, principal, body.connection_id)
+        require(Action.CORRECT_VALUE, principal, granted)
+        connection = granted.connection
 
-    # A registered external database is read-only by construction; refuse
-    # before validating anything, with the reason stated.
-    try:
-        write_engine = engines.tenants.write(connection)
-        edits_engine = engines.tenants.edits(connection)
-    except WriteNotSupported as exc:
-        return schemas.EditResult(accepted=False, landed="refused", reason=str(exc))
+        # A registered external database is read-only by construction; refuse
+        # before validating anything, with the reason stated.
+        try:
+            write_engine = engines.tenants.write(connection)
+            edits_engine = engines.tenants.edits(connection)
+        except WriteNotSupported as exc:
+            entry.outcome, entry.refused_by = Outcome.BLOCKED, str(exc)
+            raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc),
+                           code="edit_refused", rule=str(exc), layer=EDIT_LAYER) from exc
 
-    context = _edit_context(session, granted, principal)
-    request = EditRequest(
-        connection_id=connection.id,
-        schema_name=body.schema_name,
-        table_name=body.table_name,
-        pk_column=body.pk_column,
-        pk_value=body.pk_value,
-        column_name=body.column_name,
-        after_value=body.after_value,
-        note=body.note,
-    )
-
-    verdict = validate_edit(request, context)
-    if not verdict.allowed:
-        return schemas.EditResult(
-            accepted=False, landed="refused", reason=verdict.reason
+        edit = EditRequest(
+            connection_id=connection.id, schema_name=schema_name,
+            table_name=table_name, pk_column=body.pk_column, pk_value=pk_value,
+            column_name=body.column, after_value=after, note=body.note,
         )
+        _validate(session, granted, principal, edit, entry)
 
-    read_engine = engines.tenants.read(connection)
-    before = merge_core.read_current_value(
-        read_engine,
-        MemberEdit(
-            schema_name=request.schema_name, table_name=request.table_name,
-            pk_column=request.pk_column, pk_value=request.pk_value,
-            column_name=request.column_name,
-        ),
-    )
+        read_engine = engines.tenants.read(connection)
+        before = merge_core.read_current_value(read_engine, _as_member_edit(edit))
 
-    # --- the owner path: straight to the real table ------------------------
-    if principal.is_owner:
-        statement, params = compose_update(request)
-        with write_engine.begin() as conn:
-            result = conn.execute(text(statement), params)
-            single = assert_single_row(result.rowcount)
-            if not single.allowed:
-                # rolls back on the way out
-                raise HTTPException(status.HTTP_409_CONFLICT, single.reason)
+        # --- the owner path: straight to the real table --------------------
+        if principal.is_owner:
+            statement, params = compose_update(edit)
+            entry.generated_sql = statement
+            with write_engine.begin() as conn:
+                result = conn.execute(text(statement), params)
+                single = assert_single_row(result.rowcount)
+                if not single.allowed:
+                    # rolls back on the way out
+                    entry.outcome, entry.refused_by = Outcome.BLOCKED, single.reason
+                    raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                   single.reason, code="edit_refused",
+                                   rule=single.refusal.value, layer=EDIT_LAYER)
 
+            # Read back before this request's own writes: other engines are
+            # touched only while this session has nothing pending.
+            written = _read_row(read_engine, edit)
+            row = edit_log.write(session, edit_log.Change(
+                person_id=principal.person_id, connection_id=connection.id,
+                schema_name=schema_name, table_name=table_name,
+                pk_column=body.pk_column, pk_value=pk_value,
+                column_name=body.column, before_value=before,
+                after_value=after, note=body.note,
+            ))
+            session.flush()
+            entry.outcome = Outcome.ANSWERED
+            return schemas.CorrectOut(row=written, mode="applied",
+                                      edit_id=row.id, recalculated=True)
+
+        # --- the member path: their overlay, and a merge request -----------
+        # The row as it really is; the member's pending value goes over it
+        # below. Read before this request's own writes.
+        row = _read_row(read_engine, edit)
+
+        # A newer proposal for the same cell replaces the older one rather
+        # than stacking behind it: the member changed their mind, and the
+        # owner should decide on what they now propose.
+        _supersede_open_edit(session, principal.person_id, edit)
+
+        pending = MemberEdit(
+            person_id=principal.person_id, connection_id=connection.id,
+            schema_name=schema_name, table_name=table_name,
+            pk_column=body.pk_column, pk_value=pk_value,
+            column_name=body.column, before_value=before,
+            after_value=after or "", note=body.note,
+        )
+        session.add(pending)
+        session.flush()
+
+        merge = MergeRequest(member_edit_id=pending.id, state="open")
+        session.add(merge)
+        session.flush()
+
+        # Their own answers use it from this moment on.
+        _sync_overlay(session, edits_engine, principal.person_id, connection.id,
+                      table_name)
+
+        owner = session.scalar(select(Person).where(
+            Person.org_id == principal.org_id, Person.product_role == "owner"
+        ))
+        if owner is not None:
+            mailer.queue_merge_notice(
+                owner.id, owner.email,
+                f"{table_name}.{body.column} ({body.pk_column}={pk_value}) -> {after}",
+            )
+
+        entry.outcome = Outcome.ANSWERED
+        entry.used_pending = True
+        # The row as this member now sees it: their pending value over the
+        # real one. Nobody else's view of it changed.
+        if row:
+            row[body.column] = after
+        return schemas.CorrectOut(row=row, mode="pending", merge_id=merge.id,
+                                  recalculated=True)
+
+
+@router_api.post("/rows/undo", response_model=schemas.UndoOut)
+def undo(body: schemas.UndoIn, request: Request, principal: PrincipalDep,
+         session: SessionDep, engines: EnginesDep,
+         limiter: LimiterDep) -> schemas.UndoOut:
+    """An owner reverses their own correction (§10.5, §12.4).
+
+    A second correction, back to the recorded before value -- never a
+    deletion: both rows stay in edit_log, the second pointing at the first.
+    If the cell has changed since the correction, nothing is written and the
+    answer is 409 with the live value: undoing would destroy the newer one.
+    """
+    with _logged(request, principal, None, f"undo edit {body.edit_id}") as entry:
+        _limit(limiter, principal, entry)
+        if not principal.is_owner:
+            raise Denied("only an owner can undo a correction; a member's waits "
+                         "for the owner instead")
+        original = resolve_own_change(session, principal, body.edit_id)
+        entry.connection_id = original.connection_id
+        granted = resolve_connection(session, principal, original.connection_id)
+        connection = granted.connection
+        try:
+            write_engine = engines.tenants.write(connection)
+        except WriteNotSupported as exc:
+            entry.outcome, entry.refused_by = Outcome.BLOCKED, str(exc)
+            raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc),
+                           code="edit_refused", rule=str(exc), layer=EDIT_LAYER) from exc
+
+        edit = EditRequest(
+            connection_id=connection.id, schema_name=original.schema_name,
+            table_name=original.table_name, pk_column=original.pk_column,
+            pk_value=original.pk_value, column_name=original.column_name,
+            after_value=original.before_value, note=body.note,
+        )
+        _validate(session, granted, principal, edit, entry)
+
+        statement, params = compose_update(edit)
+        entry.generated_sql = statement
+        live = _lock_and_read(write_engine, edit, statement, params,
+                              expected=original.after_value)
+        if live is not _WRITTEN:
+            entry.outcome, entry.refused_by = Outcome.BLOCKED, "the cell moved"
+            raise ApiError(
+                status.HTTP_409_CONFLICT,
+                "this cell has changed since the correction, so undoing it "
+                "would destroy the newer value. Nothing was written.",
+                code="moved", live_value=live,
+            )
+
+        restored = _read_row(engines.tenants.read(connection), edit)
         row = edit_log.write(session, edit_log.Change(
-            person_id=principal.person_id,
-            connection_id=connection.id,
-            schema_name=body.schema_name,
-            table_name=body.table_name,
-            pk_column=body.pk_column,
-            pk_value=body.pk_value,
-            column_name=body.column_name,
-            before_value=before,
-            after_value=body.after_value,
-            note=body.note,
+            person_id=principal.person_id, connection_id=connection.id,
+            schema_name=original.schema_name, table_name=original.table_name,
+            pk_column=original.pk_column, pk_value=original.pk_value,
+            column_name=original.column_name,
+            before_value=original.after_value, after_value=original.before_value,
+            note=body.note or "undo", undo_of=original.id,
         ))
         session.flush()
-        return schemas.EditResult(
-            accepted=True, landed="real_table", edit_log_id=row.id,
-            before_value=before, after_value=body.after_value,
-        )
-
-    # --- the member path: their overlay, and a merge request ---------------
-    # A newer proposal for the same cell replaces the older one rather than
-    # stacking behind it: the member changed their mind, and the owner should
-    # decide on what they now propose.
-    _supersede_open_edit(session, principal.person_id, request)
-
-    edit = MemberEdit(
-        person_id=principal.person_id,
-        connection_id=connection.id,
-        schema_name=body.schema_name,
-        table_name=body.table_name,
-        pk_column=body.pk_column,
-        pk_value=body.pk_value,
-        column_name=body.column_name,
-        before_value=before,
-        after_value=body.after_value or "",
-        note=body.note,
-    )
-    session.add(edit)
-    session.flush()
-
-    request_row = MergeRequest(member_edit_id=edit.id, state="open")
-    session.add(request_row)
-    session.flush()
-
-    # Their own answers use it from this moment on.
-    _sync_overlay(session, edits_engine, principal.person_id, connection.id,
-                  body.table_name)
-
-    owner = session.scalar(select(Person).where(
-        Person.org_id == principal.org_id, Person.product_role == "owner"
-    ))
-    if owner is not None:
-        mailer.queue_merge_notice(
-            owner.id, owner.email,
-            f"{body.table_name}.{body.column_name} "
-            f"({body.pk_column}={body.pk_value}) -> {body.after_value}",
-        )
-
-    return schemas.EditResult(
-        accepted=True, landed="overlay", merge_request_id=request_row.id,
-        before_value=before, after_value=body.after_value,
-    )
+        entry.outcome = Outcome.ANSWERED
+        return schemas.UndoOut(row=restored, edit_id=row.id, recalculated=True)
 
 
-@router_api.get("/merges", response_model=list[schemas.MergeOut])
+@router_api.get("/merges", response_model=list[schemas.MergeItem])
 def list_merges(principal: PrincipalDep, session: SessionDep,
-                engines: EnginesDep) -> list[schemas.MergeOut]:
+                engines: EnginesDep) -> list[schemas.MergeItem]:
     """An owner sees their organisation's queue; a member sees their own.
 
     An owner has nothing pending, ever, because their writes already landed.
+    `live` is the cell as it is now, read for the requests still undecided.
     """
     query = (
         select(MergeRequest, MemberEdit, Person)
         .join(MemberEdit, MemberEdit.id == MergeRequest.member_edit_id)
         .join(Person, Person.id == MemberEdit.person_id)
-        .order_by(MergeRequest.created_at.desc())
+        .order_by(MergeRequest.created_at.desc(), MergeRequest.id.desc())
     )
     if principal.is_owner:
         connection_ids = [
@@ -185,64 +252,75 @@ def list_merges(principal: PrincipalDep, session: SessionDep,
     else:
         query = query.where(MemberEdit.person_id == principal.person_id)
 
-    out: list[schemas.MergeOut] = []
+    out: list[schemas.MergeItem] = []
     for request_row, edit, person in session.execute(query).all():
-        current = None
+        live = None
         if request_row.state in ("open", "stale"):
             connection = session.get(Connection, edit.connection_id)
             try:
-                current = merge_core.read_current_value(
-                    engines.tenants.read(connection), edit
-                )
+                live = merge_core.read_current_value(
+                    engines.tenants.read(connection), edit)
             except Exception:  # noqa: BLE001 - a listing must not fail on one row
-                current = None
-        out.append(_merge_out(request_row, edit, person, current))
+                live = None
+        out.append(_merge_item(request_row, edit, person, live))
     return out
 
 
-@router_api.post("/merges/{merge_id}", response_model=schemas.MergeOut)
-def decide(merge_id: int, body: schemas.MergeDecision, principal: PrincipalDep,
-           session: SessionDep, engines: EnginesDep,
-           mailer: MailerDep) -> schemas.MergeOut:
-    """Approve, reject, or re-raise against the current value."""
-    require(Action.APPROVE_MERGE, principal)
+@router_api.post("/merges/{merge_id}/resolve", response_model=schemas.ResolveOut)
+def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
+            session: SessionDep, engines: EnginesDep,
+            mailer: MailerDep) -> schemas.ResolveOut:
+    """Approve, reject, or apply anyway (§10.5).
 
+    A request whose row moved goes stale and the answer is 409 with the live
+    value. apply_anyway is allowed only on a stale request: it raises a new
+    request against the live value and approves it in the owner's name, so
+    the decision is recorded against what was really on the row.
+    """
+    require(Action.APPROVE_MERGE, principal)
     request_row = resolve_merge_request(session, principal, merge_id)
     edit = session.get(MemberEdit, request_row.member_edit_id)
-    if edit is None:
-        raise Denied("no such item, or it is not yours")
-
-    connection = session.get(Connection, edit.connection_id)
-    if connection is None or connection.org_id != principal.org_id:
+    connection = session.get(Connection, edit.connection_id) if edit else None
+    if edit is None or connection is None or connection.org_id != principal.org_id:
         raise Denied("no such item, or it is not yours")
 
     try:
         write_engine = engines.tenants.write(connection)
         edits_engine = engines.tenants.edits(connection)
     except WriteNotSupported as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc),
+                       code="edit_refused", rule=str(exc), layer=EDIT_LAYER) from exc
     read_engine = engines.tenants.read(connection)
 
-    if body.decision == "approve":
+    if body.decision == "apply_anyway":
+        if request_row.state != "stale":
+            raise ApiError(status.HTTP_400_BAD_REQUEST,
+                           f"apply anyway is for a stale request; this one is "
+                           f"{request_row.state}", code="not_stale")
+        fresh = merge_core.reraise_against_current(session, read_engine,
+                                                   request_row, edit)
+        request_row, edit = fresh, session.get(MemberEdit, fresh.member_edit_id)
         result = merge_core.approve(
             session, write_engine, read_engine, request_row, edit,
             decided_by=principal.person_id, org_id=principal.org_id,
         )
-    elif body.decision == "reject":
+    elif body.decision == "approve":
+        if request_row.state != "open":
+            raise ApiError(status.HTTP_400_BAD_REQUEST,
+                           f"this request is already {request_row.state}",
+                           code="not_open")
+        result = merge_core.approve(
+            session, write_engine, read_engine, request_row, edit,
+            decided_by=principal.person_id, org_id=principal.org_id,
+        )
+    else:
         result = merge_core.reject(
             session, request_row, decided_by=principal.person_id,
             org_id=principal.org_id, reason=body.reason,
         )
-    else:
-        fresh = merge_core.reraise_against_current(
-            session, read_engine, request_row, edit
-        )
-        request_row.state = "rejected"
-        session.flush()
-        _sync_overlay(session, edits_engine, edit.person_id, connection.id,
-                      edit.table_name)
-        fresh_edit = session.get(MemberEdit, fresh.member_edit_id)
-        return _merge_out(fresh, fresh_edit, session.get(Person, edit.person_id))
+        if result.outcome is merge_core.MergeOutcome.NOT_FOUND:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, result.message,
+                           code="not_open")
 
     # Whatever the decision, the request is no longer open, so it leaves the
     # member's overlay: merged values now come from the real table, rejected
@@ -251,19 +329,160 @@ def decide(merge_id: int, body: schemas.MergeDecision, principal: PrincipalDep,
                   edit.table_name)
 
     member = session.get(Person, edit.person_id)
-    if member is not None and body.decision in ("approve", "reject"):
+    if member is not None and result.outcome in (merge_core.MergeOutcome.MERGED,
+                                                 merge_core.MergeOutcome.REJECTED):
         mailer.send_merge_decision(
             member.email,
             approved=(result.outcome is merge_core.MergeOutcome.MERGED),
             what=f"{edit.table_name}.{edit.column_name}",
-            reason=body.reason or (result.message if result.outcome
-                                   is merge_core.MergeOutcome.STALE else None),
+            reason=body.reason,
         )
 
-    return _merge_out(request_row, edit, member, result.current_value)
+    if result.outcome is merge_core.MergeOutcome.STALE:
+        # Committed before refusing: the request IS stale now, and the
+        # rollback that follows a raised error would otherwise undo that.
+        session.commit()
+        raise ApiError(status.HTTP_409_CONFLICT, result.message, code="stale",
+                       live_value=result.current_value)
+
+    return schemas.ResolveOut(state=result.outcome.value)  # type: ignore[arg-type]
 
 
 # ------------------------------------------------------------- internals ----
+
+_WRITTEN = object()
+
+
+@contextmanager
+def _logged(request: Request, principal, connection_id: int | None, question: str):
+    """One query_log row for this correction, mode 'correct', on every path.
+
+    Written in a session of its own: a refusal is raised, the request's
+    session rolls back, and a row written there would vanish with it.
+    """
+    entry = query_log.Entry(
+        person_id=principal.person_id, org_id=principal.org_id,
+        question=question, outcome=Outcome.FAILED,
+        connection_id=connection_id, route="none", mode="correct",
+    )
+    try:
+        yield entry
+    except Denied:
+        entry.outcome = Outcome.BLOCKED
+        entry.refused_by = entry.refused_by or "not permitted"
+        raise
+    finally:
+        factory = request.app.state.sessions
+        own = factory()
+        try:
+            query_log.write(own, entry)
+            own.commit()
+        except Exception:  # noqa: BLE001 - never lose the answer over the log
+            own.rollback()
+            log.exception("could not write the query_log row for a correction")
+        finally:
+            own.close()
+
+
+def _limit(limiter, principal, entry) -> None:
+    """§10.8: 120 corrections and undos per person per hour, shared."""
+    decision = limiter.check(principal.person_id, Limited.CORRECT)
+    if not decision.allowed:
+        entry.outcome = Outcome.RATE_LIMITED
+        raise ApiError(status.HTTP_429_TOO_MANY_REQUESTS, decision.message,
+                       retry_after=decision.retry_after_seconds)
+
+
+def _validate(session, granted, principal, edit: EditRequest, entry) -> None:
+    """Layer 4. A refusal is 422 naming the rule (§10.7): the system worked
+    correctly, it just said no."""
+    verdict = validate_edit(edit, _edit_context(session, granted, principal))
+    if not verdict.allowed:
+        entry.outcome = Outcome.BLOCKED
+        entry.refused_by = verdict.reason
+        entry.reject_layer = EDIT_LAYER
+        raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, verdict.reason,
+                       code="edit_refused", rule=verdict.refusal.value,
+                       layer=EDIT_LAYER)
+
+
+def _lock_and_read(write_engine, edit: EditRequest, statement: str,
+                   params: dict, *, expected: str | None):
+    """Check the cell still holds `expected`, and write, in one transaction.
+
+    The row is locked first (FOR UPDATE), so nothing can change it between
+    the check and the write. Returns _WRITTEN, or the live value found
+    instead. Step 5 folds this into one conditional UPDATE (§7.4).
+    """
+    schema = _safe_identifier(edit.schema_name)
+    table = _safe_identifier(edit.table_name)
+    column = _safe_identifier(edit.column_name)
+    key = _safe_identifier(edit.pk_column)
+    lock = " FOR UPDATE" if write_engine.dialect.name == "postgresql" else ""
+    with write_engine.begin() as conn:
+        found = conn.execute(
+            text(f'SELECT "{column}" FROM "{schema}"."{table}" '
+                 f'WHERE "{key}" = :pk{lock}'),
+            {"pk": edit.pk_value},
+        ).first()
+        live = None if found is None or found[0] is None else str(found[0])
+        if found is None or not merge_core._same(live, expected):
+            return live
+        result = conn.execute(text(statement), params)
+        single = assert_single_row(result.rowcount)
+        if not single.allowed:
+            raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, single.reason,
+                           code="edit_refused", rule=single.refusal.value,
+                           layer=EDIT_LAYER)
+    return _WRITTEN
+
+
+def _read_row(read_engine, edit: EditRequest) -> dict:
+    """The row as it is now, read under speakql_ro."""
+    schema = _safe_identifier(edit.schema_name)
+    table = _safe_identifier(edit.table_name)
+    key = _safe_identifier(edit.pk_column)
+    with read_engine.connect() as conn:
+        cursor = conn.execute(
+            text(f'SELECT * FROM "{schema}"."{table}" WHERE "{key}" = :pk'),
+            {"pk": edit.pk_value},
+        )
+        found = cursor.first()
+        if found is None:
+            return {}
+        return {name: schemas.plain(value)
+                for name, value in zip(cursor.keys(), found)}
+
+
+def _split_table(table: str) -> tuple[str, str]:
+    """"orders" is public.orders; "org_7.sales" names its schema."""
+    schema_name, _, table_name = table.strip().rpartition(".")
+    return (schema_name or "public"), table_name
+
+
+def _as_member_edit(edit: EditRequest) -> MemberEdit:
+    return MemberEdit(schema_name=edit.schema_name, table_name=edit.table_name,
+                      pk_column=edit.pk_column, pk_value=edit.pk_value,
+                      column_name=edit.column_name)
+
+
+def _merge_item(request_row: MergeRequest, edit: MemberEdit, person: Person | None,
+                live: str | None) -> schemas.MergeItem:
+    return schemas.MergeItem(
+        id=request_row.id,
+        table=(edit.table_name if edit.schema_name == "public"
+               else f"{edit.schema_name}.{edit.table_name}"),
+        row_key=f"{edit.pk_column}={edit.pk_value}",
+        before=edit.before_value,
+        proposed=edit.after_value,
+        live=live,
+        note=edit.note,
+        member=schemas.MemberRef(id=person.id if person else 0,
+                                 email=person.email if person else ""),
+        state=request_row.state,  # type: ignore[arg-type]
+        raised_at=request_row.created_at,
+    )
+
 
 def _sync_overlay(session, edits_engine, person_id: int, connection_id: int,
                   table_name: str) -> None:
@@ -305,31 +524,15 @@ def _supersede_open_edit(session, person_id: int, request: EditRequest) -> None:
         session.flush()
 
 
-def _merge_out(request_row: MergeRequest, edit: MemberEdit | None,
-               person: Person | None, current: str | None = None) -> schemas.MergeOut:
-    return schemas.MergeOut(
-        id=request_row.id, state=request_row.state,  # type: ignore[arg-type]
-        raised_by=person.email if person else "?",
-        table=f"{edit.schema_name}.{edit.table_name}" if edit else "?",
-        pk_value=edit.pk_value if edit else "",
-        column_name=edit.column_name if edit else "",
-        before_value=edit.before_value if edit else None,
-        proposed_value=edit.after_value if edit else "",
-        current_value=current,
-        note=edit.note if edit else None,
-        created_at=request_row.created_at,
-    )
-
-
 def _edit_context(session, granted, principal) -> EditContext:
-    editable = {
-        f"{row.schema_name.lower()}.{row.table_name.lower()}": row.pk_column
-        for row in session.scalars(
-            select(EditableTable).where(
-                EditableTable.connection_id == granted.connection.id
-            )
-        )
-    }
+    editable: dict[str, str] = {}
+    read_only: set[str] = set()
+    for row in session.scalars(select(EditableTable).where(
+            EditableTable.connection_id == granted.connection.id)):
+        key = f"{row.schema_name.lower()}.{row.table_name.lower()}"
+        editable[key] = row.pk_column
+        if not row.editable:
+            read_only.add(key)
     columns: dict[str, dict[str, str]] = {}
     for row in session.scalars(
         select(SchemaColumn).where(SchemaColumn.connection_id == granted.connection.id)
@@ -340,4 +543,5 @@ def _edit_context(session, granted, principal) -> EditContext:
     return EditContext(
         editable=editable, columns=columns,
         is_owner=principal.is_owner, db_role=granted.db_role,
+        read_only=frozenset(read_only),
     )

@@ -23,11 +23,14 @@ What it proves:
 from __future__ import annotations
 
 import io
+import json
 import os
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+
+from tests.sse import outcome
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("META_DSN", "").startswith("postgresql"),
@@ -83,7 +86,7 @@ def stack():
         app.state.engines = engines
         app.state.sessions = SessionFactory(engines.meta)
         app.state.mailer = Mailer(env="test")
-        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_day=100,
+        app.state.limiter = RateLimiter(ask_per_hour=1000, upload_per_org_hour=100,
                                         export_per_hour=100)
         app.state.llm = None
         app.state.generator = generator
@@ -176,53 +179,65 @@ def _headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _upload(stack, token: str, path: str, table: str, body: str = CLEAN_CSV):
-    return stack.post(
-        f"/api/datasets/{path}",
-        headers=_headers(token),
-        files={"file": ("export.csv", io.BytesIO(body.encode()), "text/csv")},
-        data={"table_name": table},
-    )
+def _file(body: str, name: str = "March Export.csv") -> dict:
+    return {"file": (name, io.BytesIO(body.encode()), "text/csv")}
 
 
-# ================================================================= plan =====
+def _preview(stack, token: str, body: str = CLEAN_CSV):
+    return stack.post("/api/datasets/preview", headers=_headers(token),
+                      files=_file(body))
 
-def test_the_plan_says_what_would_happen_and_creates_nothing(stack, orgs):
+
+def _upload(stack, token: str, table: str, body: str = CLEAN_CSV,
+            destination: dict | None = None):
+    """POST /api/datasets (§10.3). Until step 5, "new" lands in the
+    organisation's own upload area."""
+    target = destination or {"mode": "new", "table_name": table}
+    return stack.post("/api/datasets", headers=_headers(token), files=_file(body),
+                      data={"destination": json.dumps(target)})
+
+
+# ============================================================== preview =====
+
+def test_the_preview_says_what_would_happen_and_creates_nothing(stack, orgs):
     from app.main import app  # noqa: PLC0415
 
-    response = _upload(stack, orgs["a"]["owner"], "plan", "March Export")
-    plan = response.json()
+    response = _preview(stack, orgs["a"]["owner"])
+    preview = response.json()
 
-    assert response.status_code == 200, plan
-    assert plan["table_name"] == "march_export", "the name is sanitised"
-    assert plan["row_estimate"] == 3
-    types = {c["name"]: c["data_type"] for c in plan["columns"]}
-    assert set(types) == {"region_name", "units_sold", "booked_on", "revenue"}
+    assert response.status_code == 200, preview
+    assert set(preview) == {"columns", "inferred_types", "suggested_name", "warnings"}
+    assert preview["suggested_name"] == "march_export", "the name is sanitised"
+    assert set(preview["columns"]) >= {"region_name", "units_sold", "booked_on", "revenue"}
+    assert len(preview["inferred_types"]) == len(preview["columns"])
 
     with app.state.engines.uploads.connect() as conn:
         exists = conn.execute(text(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = :s"), {"s": f"org_{orgs['a']['ids']['org']}"}
         ).scalar_one()
-    assert exists == 0, "plan created something"
+    assert exists == 0, "the preview created something"
 
 
 def test_a_member_cannot_upload(stack, orgs):
-    response = _upload(stack, orgs["a"]["member"], "plan", "sneaky")
-    assert response.status_code == 403
+    assert _preview(stack, orgs["a"]["member"]).status_code == 403
+    assert _upload(stack, orgs["a"]["member"], "sneaky").status_code == 403
 
 
-# ================================================================= load =====
+# =============================================================== upload =====
 
-def test_loading_creates_the_table_and_makes_it_askable(stack, orgs):
+def test_uploading_creates_the_table_and_makes_it_askable(stack, orgs):
     from app.main import app  # noqa: PLC0415
 
-    response = _upload(stack, orgs["a"]["owner"], "load", "March Export")
+    response = _upload(stack, orgs["a"]["owner"], "March Export")
     body = response.json()
     assert response.status_code == 201, body
-    assert body["rows"] == 3
-
+    assert body["rows_loaded"] == 3
+    assert body["reindexed"] is True
     schema = f"org_{orgs['a']['ids']['org']}"
+    assert body["created_object"] == f"{schema}.march_export"
+    assert {t["column"] for t in body["type_report"]} >= {"region_name", "revenue"}
+
     with app.state.engines.uploads.connect() as conn:
         rows = conn.execute(text(
             f'SELECT count(*) FROM "{schema}"."march_export"')).scalar_one()
@@ -230,9 +245,10 @@ def test_loading_creates_the_table_and_makes_it_askable(stack, orgs):
 
     # Reindex is part of ingestion, not a separate chore: the table is in the
     # registry the moment the response returns.
-    schema_rows = stack.get(f"/api/schema/{body['connection_id']}",
-                            headers=_headers(orgs["a"]["owner"])).json()
-    names = {r["column_name"] for r in schema_rows if r["table_name"] == "march_export"}
+    tables = stack.get(f"/api/schema/{body['dataset']['connection_id']}",
+                       headers=_headers(orgs["a"]["owner"])).json()["tables"]
+    names = {c["name"] for t in tables if t["name"] == f"{schema}.march_export"
+             for c in t["columns"]}
     assert names >= {"region_name", "units_sold", "booked_on", "revenue"}
     # Ingestion adds a key of its own: a table without one can never be
     # corrected, because a change that cannot be pinned to one row cannot be
@@ -240,10 +256,17 @@ def test_loading_creates_the_table_and_makes_it_askable(stack, orgs):
     assert "id" in names
 
 
+def test_a_destination_other_than_the_upload_area_is_refused_until_step_5(stack, orgs):
+    response = _upload(stack, orgs["a"]["owner"], "elsewhere", destination={
+        "mode": "existing", "connection_id": 10**9, "table_name": "elsewhere"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "destination_unavailable"
+
+
 def test_commas_and_day_first_dates_are_coerced_not_refused(stack, orgs):
     """A real export writes 12,400.50 and 16/03/2025. Refusing those means
     refusing most real files; guessing silently means wrong numbers. They are
-    converted, and the plan reports what was done."""
+    converted, and the type report says what was done."""
     from app.main import app  # noqa: PLC0415
 
     schema = f"org_{orgs['a']['ids']['org']}"
@@ -267,23 +290,24 @@ def test_another_organisation_cannot_see_the_upload(stack, orgs):
     from app.main import app  # noqa: PLC0415
 
     # B uploads its own file, which gives B an uploads connection of its own.
-    assert _upload(stack, orgs["b"]["owner"], "load", "b_export").status_code == 201
+    assert _upload(stack, orgs["b"]["owner"], "b_export").status_code == 201
 
     b_connections = stack.get("/api/connections",
                               headers=_headers(orgs["b"]["owner"])).json()
-    b_upload = next(c for c in b_connections if c["kind"] == "uploaded")
+    b_upload = next(c for c in b_connections if c["origin"] == "upload")
 
-    registry = stack.get(f"/api/schema/{b_upload['id']}",
-                         headers=_headers(orgs["b"]["owner"])).json()
-    tables = {r["table_name"] for r in registry}
-    assert "march_export" not in tables, "A's table is in B's registry"
-    assert "b_export" in tables
+    tables = stack.get(f"/api/schema/{b_upload['id']}",
+                       headers=_headers(orgs["b"]["owner"])).json()["tables"]
+    names = {t["name"].split(".")[-1] for t in tables}
+    assert "march_export" not in names, "A's table is in B's registry"
+    assert "b_export" in names
 
     # And asking for it by name is refused by the validator, not answered.
     stack.generator.sql = (
         f'SELECT count(*) FROM "org_{orgs["a"]["ids"]["org"]}".march_export')
-    answer = stack.post("/api/ask", headers=_headers(orgs["b"]["owner"]),
-                        json={"question": "how many rows are in march export",
-                              "connection_id": b_upload["id"]}).json()
-    assert answer.get("mode") in ("blocked", "refusal", "failure"), answer
-    assert answer.get("rows") is None
+    answer = outcome(stack.post("/api/ask", headers=_headers(orgs["b"]["owner"]),
+                                json={"question": "how many rows are in march export",
+                                      "connection_id": b_upload["id"],
+                                      "persona": "workbench"}))
+    assert answer["event"] in ("blocked", "refusal", "error"), answer
+    assert "rows" not in answer

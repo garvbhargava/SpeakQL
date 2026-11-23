@@ -3,8 +3,9 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up up-local down logs bootstrap pull-model test test-privileges \
-        data train-retriever train-generator evaluate models fmt clean
+.PHONY: help up up-local down logs bootstrap reindex pull-model test \
+        test-privileges data train-retriever train-generator evaluate models \
+        fmt clean
 
 PY := python
 
@@ -14,11 +15,11 @@ help:  ## show this
 
 up:  ## db + api (Gemma hosted)
 	$(COMPOSE) up -d --build db api
-	@echo "api on http://localhost:8000/health"
+	@echo "api on http://localhost:8000/api/health"
 
 up-local:  ## db + api + llm (Gemma in a container)
 	$(COMPOSE) --profile local-llm up -d --build
-	@echo "api on http://localhost:8000/health · ollama on 11434"
+	@echo "api on http://localhost:8000/api/health · ollama on 11434"
 
 down:  ## stop everything, keep the data
 	$(COMPOSE) down
@@ -30,6 +31,12 @@ bootstrap:  ## create databases, roles, warehouses and the demo seed
 	@# A one-off container: the only place the owner's credentials exist at
 	@# runtime. The long-running api container is never given them.
 	$(COMPOSE) run --rm bootstrap
+
+reindex:  ## rebuild one database's registry and index: make reindex DB=<id | name@domain>
+	@# Replaces the old reindex API route (§13.4). Runs in the api container,
+	@# as the API's own roles; public columns and read-only marks are kept.
+	@[ -n "$(DB)" ] || { echo "usage: make reindex DB=<connection id | name@company-domain>"; exit 2; }
+	$(COMPOSE) exec -T api python scripts/reindex.py "$(DB)"
 
 pull-model:  ## fetch Gemma into the llm container (~3 GB, once)
 	$(COMPOSE) exec -T llm ollama pull $${LLM_MODEL:-gemma3:4b}

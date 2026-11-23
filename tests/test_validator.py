@@ -13,20 +13,32 @@ from __future__ import annotations
 
 import pytest
 
-from core.validator import Permitted, Refusal, enforce_limit, validate
+from core.validator import (
+    Permitted, Refusal, enforce_limit, null_companion, validate,
+)
+from scripts.seed_warehouse import TABLES
 
 PERMITTED = Permitted(
     tables=frozenset({
         "public.orders", "public.customers", "public.regions",
         "public.products", "public.order_items", "public.shipments",
     }),
-    public_columns=frozenset({"region_name", "order_date", "amount"}),
+    public_columns=frozenset({"public.regions.region_name", "public.orders.order_date",
+                              "public.orders.amount"}),
+)
+
+# The registry's columns for the tables above, as the caller passes them.
+COLUMNS = frozenset(
+    f"{table}.{column}"
+    for table in PERMITTED.tables
+    for column in TABLES[table.split(".", 1)[1]]
 )
 
 VIEWER = Permitted(
     tables=PERMITTED.tables,
     public_columns=PERMITTED.public_columns,
     public_only=True,
+    columns=COLUMNS,
 )
 
 
@@ -164,6 +176,130 @@ def test_viewer_refused_a_non_public_column():
     assert "unit_cost" in verdict.detail
 
 
+# ====================================== every column exists (§6.1) ======
+
+CHECKED = Permitted(tables=PERMITTED.tables, public_columns=PERMITTED.public_columns,
+                    columns=COLUMNS)
+
+
+@pytest.mark.parametrize("sql", ACCEPTED + [
+    "SELECT region_name AS r, COUNT(*) AS n FROM regions GROUP BY r ORDER BY n DESC",
+    "SELECT o.order_id FROM orders o JOIN customers c USING (customer_id)",
+    "SELECT EXTRACT(YEAR FROM order_date) AS y, SUM(amount) FROM orders GROUP BY 1",
+    "SELECT x.a FROM (SELECT amount AS a FROM orders) x WHERE x.a > 10",
+    "SELECT COUNT(*) FROM order_items",
+], ids=lambda s: s[:44])
+def test_columns_the_registry_holds_are_accepted(sql):
+    verdict = validate(sql, CHECKED)
+    assert verdict.allowed, f"wrongly refused: {verdict.reason}"
+
+
+@pytest.mark.parametrize("sql", [
+    # The shape that reached the database on 24 Nov 2026 and failed there:
+    # a date column asked of a table that does not have one.
+    "SELECT date_trunc('month', order_date), SUM(qty * unit_price) FROM order_items GROUP BY 1",
+    "SELECT c.amount FROM customers c",                           # a real column, wrong table
+    "SELECT region FROM regions",                                 # misspelt
+    "SELECT order_id FROM orders WHERE total > 10",               # in WHERE
+    "SELECT order_id FROM orders ORDER BY revenue",               # in ORDER BY
+    "WITH t AS (SELECT price FROM products) SELECT price FROM t",  # inside a CTE
+    "SELECT y FROM (SELECT amount AS a FROM orders) s",           # not an output of the subquery
+    "SELECT region_name FROM products AS region_name",            # a whole row, not a column
+], ids=lambda s: s[:44])
+def test_a_column_the_registry_does_not_hold_is_refused(sql):
+    verdict = validate(sql, CHECKED)
+    assert not verdict.allowed
+    assert verdict.refusal is Refusal.UNKNOWN_COLUMN
+    assert verdict.detail, "the reason goes to query_log"
+
+
+def test_the_column_refusal_does_not_say_which_column():
+    """Like an unknown table: the rule a person sees never names the column,
+    so what exists cannot be discovered by asking (§6.1)."""
+    verdict = validate("SELECT secret_margin FROM products", CHECKED)
+    assert "secret_margin" not in verdict.refusal.value
+    assert "secret_margin" in verdict.detail
+
+
+def test_without_registry_columns_the_column_check_does_not_run():
+    assert validate("SELECT region FROM regions", PERMITTED).allowed
+
+
+# ================================== viewers, through every SQL shape ======
+# A viewer reads only public columns (§3, §11.4). In the seed every column of
+# a viewer's five tables is public, and no route changes that, so these build
+# the case that would matter: an owner has made products.unit_cost and
+# products.name private, while categories.name stays public.
+
+_READABLE = ("products", "categories", "regions")
+_PRIVATE = {("products", "unit_cost"), ("products", "name")}
+SHAPED_VIEWER = Permitted(
+    tables=frozenset(f"public.{t}" for t in _READABLE),
+    public_columns=frozenset(f"public.{t}.{c}" for t in _READABLE for c in TABLES[t]
+                             if (t, c) not in _PRIVATE),
+    public_only=True,
+    columns=frozenset(f"public.{t}.{c}" for t in _READABLE for c in TABLES[t]),
+)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT unit_cost FROM products",
+    "SELECT p.unit_cost AS sku FROM products p",                    # an alias hides it
+    "SELECT * FROM products",
+    "SELECT p.* FROM products p",
+    "SELECT x FROM (SELECT unit_cost AS x FROM products) s",        # subquery
+    "WITH c AS (SELECT unit_cost FROM products) SELECT unit_cost FROM c",
+    "WITH c(x) AS (SELECT unit_cost FROM products) SELECT x FROM c",
+    "SELECT sku, (SELECT q.unit_cost FROM products q WHERE q.product_id = p.product_id) "
+    "FROM products p",
+    "SELECT sku FROM products WHERE unit_cost > 100",               # used, not shown
+    "SELECT sku FROM products ORDER BY unit_cost DESC",
+    "SELECT p.sku FROM products p JOIN order_items i ON i.product_id = p.product_id",
+    "SELECT region_name FROM products AS region_name",              # the whole row
+    "SELECT to_jsonb(region_name) FROM products region_name",
+    "SELECT row_to_json(p) FROM products p",
+    "SELECT (p).unit_cost FROM products p",
+], ids=lambda s: s[:44])
+def test_a_viewer_cannot_reach_a_private_column_through_any_shape(sql):
+    assert not validate(sql, SHAPED_VIEWER).allowed
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT sku, category_id FROM products",
+    "SELECT COUNT(*) FROM products",                                # counts rows, reads no column
+    "SELECT c.name, COUNT(*) FROM products p JOIN categories c "
+    "ON c.category_id = p.category_id GROUP BY c.name",             # categories.name is public
+    "SELECT p.sku FROM products p WHERE EXISTS "
+    "(SELECT 1 FROM categories c WHERE c.category_id = p.category_id)",   # correlated
+    "WITH s AS (SELECT sku, category_id FROM products) SELECT sku FROM s",
+    "SELECT sku AS unit_cost FROM products ORDER BY unit_cost",     # the output name, not the column
+], ids=lambda s: s[:44])
+def test_a_viewer_reads_the_public_columns(sql):
+    verdict = validate(sql, SHAPED_VIEWER)
+    assert verdict.allowed, verdict.reason
+
+
+@pytest.mark.parametrize("sql", ["SELECT name FROM products", "SELECT p.name FROM products p"])
+def test_a_private_column_named_like_a_public_one_is_refused(sql):
+    """Found 24 Nov 2026: public columns were kept as bare names, so a public
+    categories.name let products.name through. Public is per table now."""
+    verdict = validate(sql, SHAPED_VIEWER)
+    assert not verdict.allowed
+    assert verdict.detail == "public.products.name"
+
+
+def test_a_count_still_cannot_filter_on_a_private_column():
+    assert not validate("SELECT COUNT(*) FROM products WHERE unit_cost > 5", SHAPED_VIEWER).allowed
+
+
+def test_without_the_registry_a_viewer_is_refused():
+    """The source of a column cannot be known without the registry, and a
+    viewer check that cannot be made is a refusal, not a pass."""
+    blind = Permitted(SHAPED_VIEWER.tables, SHAPED_VIEWER.public_columns, public_only=True)
+    verdict = validate("SELECT sku FROM products", blind)
+    assert not verdict.allowed and verdict.refusal is Refusal.FORBIDDEN_COLUMN
+
+
 # ============================================================== shape ======
 
 def test_deep_nesting_is_refused():
@@ -212,3 +348,60 @@ def test_validator_never_raises(sql):
     a 500 on a path whose entire job is refusing safely."""
     verdict = validate(sql, PERMITTED)  # type: ignore[arg-type]
     assert verdict.allowed in (True, False)
+
+
+# ====================================================== statement kind ======
+# §10.6 (v6.1): a blocked answer names WHAT was refused -- "DELETE" -- never
+# the statement. The kind comes from the parsed tree, not from matching text.
+
+@pytest.mark.parametrize("sql,kind", [
+    ("DELETE FROM orders", "DELETE"),
+    ("delete from orders where 1=1", "DELETE"),
+    ("UPDATE orders SET amount = 0", "UPDATE"),
+    ("INSERT INTO orders (order_id) VALUES (1)", "INSERT"),
+    ("DROP TABLE orders", "DROP"),
+    ("TRUNCATE orders", "TRUNCATE"),
+    ("SELECT 1 FROM orders; DROP TABLE orders", "SELECT + DROP"),
+    ("WITH gone AS (DELETE FROM orders RETURNING *) SELECT * FROM gone", "DELETE"),
+    ("SELECT * FROM pg_catalog.pg_user", "SELECT"),
+    ("SELECT * INTO copy FROM orders", "SELECT INTO"),
+])
+def test_a_refusal_names_the_kind_of_statement(sql, kind):
+    verdict = validate(sql, PERMITTED)
+    assert not verdict.allowed
+    assert verdict.statement_kind == kind
+    assert sql not in (verdict.statement_kind or "")
+
+
+def test_unparseable_text_has_no_kind():
+    assert validate("this is not sql at all ((", PERMITTED).statement_kind is None
+
+
+# ========================================================== incomplete ======
+
+def test_the_companion_counts_the_rows_an_aggregate_skipped():
+    built = null_companion(
+        "SELECT r.region_name, SUM(o.amount) AS total FROM orders o "
+        "JOIN customers c ON c.customer_id = o.customer_id "
+        "JOIN regions r ON r.region_id = c.region_id "
+        "WHERE o.order_date >= '2025-01-01' GROUP BY r.region_name "
+        "ORDER BY total DESC LIMIT 3")
+    assert built is not None
+    companion, column = built
+    assert column == "orders.amount"
+    assert "GROUP BY" not in companion and "LIMIT" not in companion
+    assert "o.amount IS NULL" in companion
+    assert "o.order_date >= '2025-01-01'" in companion
+    # It is an ordinary statement, checked by the same validator.
+    assert validate(companion, PERMITTED).allowed
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM orders",                  # counts rows, skips nothing
+    "SELECT SUM(amount - 1) FROM orders",           # an expression, not a column
+    "SELECT order_id FROM orders",                  # no aggregate
+    "SELECT MIN(amount), MAX(amount) FROM orders",  # two of them
+    "SELECT sku FROM products UNION SELECT name FROM customers",
+])
+def test_no_companion_when_there_is_no_single_column_aggregate(sql):
+    assert null_companion(sql) is None

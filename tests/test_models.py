@@ -24,7 +24,7 @@ from core.router import Route, route
 from core.schema_retriever import (
     MAX_SENT, MIN_SENT, Column, EmbeddingRetriever, LexicalRetriever,
     complete_join_paths, context_for, table_document, to_compact_schema,
-    to_schema_text,
+    to_schema_text, top_similarity,
 )
 from core.sql_generator import Candidate, CodeT5Generator, Generator, model_input
 from core.validator import Permitted
@@ -161,6 +161,26 @@ def test_the_embedding_retriever_ranks_by_similarity():
 
     assert [s.table for s in results][:2] == ["public.orders", "public.customers"]
     assert results[0].score > results[-1].score
+
+
+def test_retrieval_reports_how_close_the_best_table_is():
+    """§4.1 step 4 refuses when even the best table is far from the
+    question. The raw cosine is kept on every table -- including the ones the
+    MIN_SENT floor sends anyway -- so the floor cannot hide a poor match."""
+    retriever = _retriever({"shipments": 0.99, "orders": 0.10,
+                            "customers": 0.05, "regions": 0.01})
+    results = retriever.search("which carrier shipped the most units", COLUMNS, k=4)
+    assert top_similarity(results) == 0.99
+    orders = next(s for s in results if s.table == "public.orders")
+    assert orders.above_cutoff and orders.similarity == 0.1
+
+    unrelated = _retriever({"orders": 0.2, "customers": 0.1, "regions": 0.05,
+                            "shipments": 0.0}).search("weather tomorrow", COLUMNS, k=4)
+    assert top_similarity(unrelated) == 0.2
+
+
+def test_lexical_retrieval_has_no_similarity_to_refuse_on():
+    assert top_similarity(LexicalRetriever().search("total amount of orders", COLUMNS)) is None
 
 
 def test_an_unrelated_table_falls_below_the_cutoff():
@@ -371,3 +391,38 @@ def test_a_confident_local_answer_never_calls_the_fallback():
     assert result.route is Route.LOCAL
     assert result.generator == "codet5-small"
     assert not called, "the fallback ran for an answer that was already good"
+
+
+def test_a_fallback_that_declines_is_a_refusal():
+    """Decision 8 (step 3): Gemma saying CANNOT_ANSWER is an honest refusal.
+    It used to be read as "the fallback was unreachable", which kept an
+    uncertain local answer or reported the local SQL as blocked."""
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT region_name FROM public.regions", 0.2,
+                                   "codet5-small"),
+                   fallback=_Writes("", 0.0, "gemma3:4b"),
+                   threshold=0.55)
+    assert result.route is Route.CANNOT_ANSWER
+    assert not result.ok
+
+
+def test_no_valid_local_sql_and_no_fallback_is_unavailable_not_blocked():
+    """§4.1 step 8: Gemma down and no valid local SQL is stated as such --
+    the validator is not the part of the system that stopped it."""
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT * FROM other_tenant.payroll", 0.9,
+                                   "codet5-small"),
+                   fallback=_Refuses(),
+                   threshold=0.55)
+    assert result.route is Route.UNAVAILABLE
+    assert "unreachable" in result.note
+
+
+def test_a_valid_but_uncertain_local_answer_stands_when_the_fallback_is_down():
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT region_name FROM public.regions", 0.2,
+                                   "codet5-small"),
+                   fallback=_Refuses(),
+                   threshold=0.55)
+    assert result.route is Route.LOCAL
+    assert result.generator == "codet5-small"

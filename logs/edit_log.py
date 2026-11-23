@@ -38,6 +38,7 @@ class Change:
     after_value: str | None
     note: str | None = None
     via_merge_id: int | None = None
+    undo_of: int | None = None      # an undo names the change it reverses
 
 
 def write(session: Session, change: Change) -> EditLog:
@@ -58,6 +59,7 @@ def write(session: Session, change: Change) -> EditLog:
         after_value=_as_text(change.after_value),
         note=change.note,
         via_merge_id=change.via_merge_id,
+        undo_of=change.undo_of,
     )
     session.add(row)
     session.flush()

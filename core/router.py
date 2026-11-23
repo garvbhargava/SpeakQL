@@ -95,6 +95,8 @@ def route(
         if second is None:
             return RoutingResult(Route.UNAVAILABLE, None, None, attempts,
                                  note="no generator is available")
+        if not second.sql:
+            return _declined(second, attempts)
         return _finish(second, permitted, Route.ESCALATED, attempts,
                        note="the primary generator was unreachable")
 
@@ -128,17 +130,51 @@ def route(
                              note=verdict.reason)
 
     second = _try(fallback, question, schema_text)
-    if second is None or not second.sql:
+    if second is None:
         if verdict.allowed:
             return RoutingResult(Route.LOCAL, first, verdict, attempts,
                                  note="the fallback was unreachable; kept the "
                                       "local answer, which passed validation")
-        return RoutingResult(Route.REFUSED, first, verdict, attempts,
-                             note=verdict.reason)
+        # No valid local SQL and the fallback cannot be reached: nothing can
+        # run, and it is not the validator's doing either -- the fallback
+        # might well have written something valid. §4.1 step 8: stated as
+        # unavailable, not reported as a block.
+        return RoutingResult(Route.UNAVAILABLE, first, verdict, attempts,
+                             note="the fallback generator is unreachable, and "
+                                  "the local query did not pass validation")
+    if not second.sql:
+        # The fallback read the schema and said it cannot be answered. That
+        # is an honest refusal, and it is reported as one -- not as the
+        # fallback being unreachable, and not as the local SQL being blocked.
+        return _declined(second, attempts)
 
     return _finish(second, permitted, Route.ESCALATED, attempts,
                    note=f"confidence {first.confidence:.2f} was below "
                         f"{threshold:.2f}" if verdict.allowed else verdict.reason)
+
+
+def escalate(question: str, schema_text: str, permitted: Permitted, *,
+             fallback: Generator, attempts: list) -> RoutingResult:
+    """The primary's statement passed the validator and the database refused
+    it. The spec does not cover this (docs/decisions.md); it is treated like a
+    statement that failed validation (§5.2): the fallback writes it once, and
+    the same validator checks that. No second escalation after this one."""
+    second = _try(fallback, question, schema_text)
+    if second is None:
+        return RoutingResult(Route.UNAVAILABLE, None, None, attempts,
+                             note="the local query failed in the database and "
+                                  "the fallback generator is unreachable")
+    if not second.sql:
+        return _declined(second, attempts)
+    return _finish(second, permitted, Route.ESCALATED, attempts,
+                   note="the local query failed in the database")
+
+
+def _declined(candidate: Candidate, attempts: list) -> RoutingResult:
+    attempts.append((candidate.generator, 0.0, "declined"))
+    return RoutingResult(Route.CANNOT_ANSWER, candidate, None, attempts,
+                         note="the fallback generator reported it cannot be "
+                              "answered from this schema")
 
 
 def _finish(candidate: Candidate, permitted: Permitted, route_taken: Route,

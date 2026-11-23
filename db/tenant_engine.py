@@ -141,7 +141,7 @@ class TenantEngines:
         """
         try:
             credentials = json.loads(
-                unseal(self._settings.secret_key, connection.secret_cipher)
+                unseal(self._settings.encryption_key, connection.secret_cipher)
             )
             return pin(external_url(
                 username=credentials["username"],

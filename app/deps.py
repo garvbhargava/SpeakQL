@@ -103,20 +103,15 @@ def _bearer(authorization: str | None) -> str:
     return token.strip()
 
 
-def current_principal(
+def signed_in(
     session: SessionDep,
     settings: SettingsDep,
     authorization: Annotated[str | None, Header()] = None,
-    x_speakql_persona: Annotated[str | None, Header()] = None,
 ) -> Principal:
-    """Questions 1 and 2, on every authenticated request.
+    """Question 1 alone: a valid session, whatever the account's state.
 
-    The token carries who you are. It does **not** carry your database grants
-    — those are read live in rbac.resolve_connection, because a token issued
-    an hour ago would still claim a grant the owner revoked ten minutes ago.
-
-    The person row is re-read here too, so a suspended account stops working
-    immediately rather than when its token expires.
+    Only GET /api/auth/me and logout take this. A person waiting for the
+    owner's approval can still see that they are waiting, and sign out.
     """
     token = _bearer(authorization)
 
@@ -136,21 +131,30 @@ def current_principal(
     if person.org_id != claims.org_id:
         raise Unauthenticated("this session is out of date; sign in again")
 
-    # Persona is a display choice and arrives per request. It is NOT a
-    # permission: rbac.require(SEE_GENERATED_SQL) checks the grant as well,
-    # and a viewer never receives SQL whatever this header says.
-    persona = (x_speakql_persona or "workbench").strip().lower()
-    if persona not in {"workbench", "readout"}:
-        persona = "workbench"
-
-    principal = Principal(
+    # Persona is not read here. It is a display choice that arrives in the
+    # body of POST /api/ask (§10.4), and since v6.1 it decides nothing about
+    # SQL: nobody receives SQL, in either persona.
+    return Principal(
         person_id=person.id,
         org_id=person.org_id,
         email=person.email,
         product_role=person.product_role,
         state=person.state,
-        persona=persona,
     )
+
+
+SignedInDep = Annotated[Principal, Depends(signed_in)]
+
+
+def current_principal(principal: SignedInDep) -> Principal:
+    """Questions 1 and 2, on every authenticated request.
+
+    The token carries who you are. It does **not** carry your database grants
+    -- those are read live in rbac.resolve_connection, because a token issued
+    an hour ago would still claim a grant the owner revoked ten minutes ago.
+    The person row is re-read too, so a suspended account stops working
+    immediately rather than when its token expires.
+    """
     return require_active(principal)
 
 

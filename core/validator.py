@@ -25,6 +25,8 @@ from enum import Enum
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 DIALECT = "postgres"
 
@@ -39,6 +41,7 @@ class Refusal(str, Enum):
     WRITE_OPERATION = "the statement writes, and this path only reads"
     DDL = "the statement changes the schema"
     UNKNOWN_TABLE = "the statement names a table that is not in this organisation"
+    UNKNOWN_COLUMN = "the statement names a column that is not in this organisation"
     FORBIDDEN_TABLE = "the statement names a table this person may not read"
     FORBIDDEN_COLUMN = "the statement names a column this person may not read"
     SYSTEM_CATALOGUE = "the statement reads a system catalogue"
@@ -79,10 +82,16 @@ class Verdict:
 
     allowed: bool
     refusal: Refusal | None = None
+    # Internal only: may quote part of the statement (a parse error does).
+    # It goes to query_log, never to a client.
     detail: str = ""
     tables: tuple[str, ...] = ()
     normalised_sql: str = ""
     notes: list[str] = field(default_factory=list)
+    # What KIND of statement was refused -- "DELETE", "DROP" -- read from the
+    # parsed tree (§10.6, v6.1). It names what was refused without showing
+    # the statement. None when nothing could be parsed.
+    statement_kind: str | None = None
 
     @property
     def reason(self) -> str:
@@ -98,12 +107,17 @@ class Permitted:
 
     `tables` is fully qualified, lowercased `schema.table`.
     `public_only` is True for a viewer grant: they may read only the columns
-    marked is_public in the schema registry.
+    marked is_public in the schema registry, given in `public_columns` as
+    lowercased `schema.table.column`. Checking them needs `columns`.
+    `columns` is every registry column of those tables, as lowercased
+    `schema.table.column`. When it is given, every column the statement
+    names must be one of them (§6.1); None leaves columns unchecked.
     """
 
     tables: frozenset[str]
     public_columns: frozenset[str] = frozenset()
     public_only: bool = False
+    columns: frozenset[str] | None = None
 
 
 def _qualified(table: exp.Table) -> str:
@@ -132,48 +146,60 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
         return Verdict(
             False, Refusal.NOT_SINGLE,
             f"{len(statements)} statements were supplied; only one may run",
+            statement_kind=" + ".join(statement_kind(t) for t in statements),
         )
 
     tree = statements[0]
+    kind = statement_kind(tree)
 
     # --- what KIND of statement is this ------------------------------------
     if isinstance(tree, _DDL_NODES):
-        return Verdict(False, Refusal.DDL, type(tree).__name__.upper())
+        return Verdict(False, Refusal.DDL, type(tree).__name__.upper(),
+                       statement_kind=kind)
     if isinstance(tree, _WRITE_NODES):
-        return Verdict(False, Refusal.WRITE_OPERATION, type(tree).__name__.upper())
+        return Verdict(False, Refusal.WRITE_OPERATION, type(tree).__name__.upper(),
+                       statement_kind=kind)
 
     # A CTE wrapping a write (`WITH x AS (DELETE ... RETURNING *) SELECT ...`)
-    # is a SELECT at the top and a write underneath. Look inside.
+    # is a SELECT at the top and a write underneath. Look inside. What was
+    # refused is the write, so that is the kind reported.
     for node in tree.find_all(*_WRITE_NODES):
         return Verdict(
             False, Refusal.WRITE_OPERATION,
             f"a {type(node).__name__.upper()} is nested inside the statement",
+            statement_kind=statement_kind(node),
         )
     for node in tree.find_all(*_DDL_NODES):
         return Verdict(
             False, Refusal.DDL,
             f"a {type(node).__name__.upper()} is nested inside the statement",
+            statement_kind=statement_kind(node),
         )
 
     if not isinstance(tree, (exp.Select, exp.Union, exp.Subquery)):
-        return Verdict(False, Refusal.NOT_SELECT, type(tree).__name__.upper())
+        return Verdict(False, Refusal.NOT_SELECT, type(tree).__name__.upper(),
+                       statement_kind=kind)
 
     # SELECT ... INTO creates a table. It parses as a Select.
     if tree.args.get("into"):
-        return Verdict(False, Refusal.DDL, "SELECT ... INTO creates a table")
+        return Verdict(False, Refusal.DDL, "SELECT ... INTO creates a table",
+                       statement_kind="SELECT INTO")
     # FOR UPDATE takes row locks, which is a write intention.
     if tree.args.get("locks"):
-        return Verdict(False, Refusal.WRITE_OPERATION, "row locking is not permitted")
+        return Verdict(False, Refusal.WRITE_OPERATION, "row locking is not permitted",
+                       statement_kind="SELECT FOR UPDATE")
 
     # --- functions ---------------------------------------------------------
     for fn in tree.find_all(exp.Anonymous):
         name = (fn.this or "").lower() if isinstance(fn.this, str) else ""
         if name in _FORBIDDEN_FUNCTIONS:
-            return Verdict(False, Refusal.FUNCTION_NOT_ALLOWED, name)
+            return Verdict(False, Refusal.FUNCTION_NOT_ALLOWED, name,
+                           statement_kind=kind)
     for fn in tree.find_all(exp.Func):
         name = (fn.sql_name() or "").lower()
         if name in _FORBIDDEN_FUNCTIONS:
-            return Verdict(False, Refusal.FUNCTION_NOT_ALLOWED, name)
+            return Verdict(False, Refusal.FUNCTION_NOT_ALLOWED, name,
+                           statement_kind=kind)
 
     # --- which tables ------------------------------------------------------
     # CTE names are not real tables; collect them so they are not demanded of
@@ -190,13 +216,16 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
             continue
         schema = (table.text("db") or "").lower()
         if schema in _SYSTEM_SCHEMAS:
-            return Verdict(False, Refusal.SYSTEM_CATALOGUE, f"{schema}.{bare}")
+            return Verdict(False, Refusal.SYSTEM_CATALOGUE, f"{schema}.{bare}",
+                           statement_kind=kind)
         if bare.startswith("pg_"):
-            return Verdict(False, Refusal.SYSTEM_CATALOGUE, bare)
+            return Verdict(False, Refusal.SYSTEM_CATALOGUE, bare,
+                           statement_kind=kind)
         referenced.add(_qualified(table))
 
     if not referenced:
-        return Verdict(False, Refusal.NO_TABLES, "no table is named")
+        return Verdict(False, Refusal.NO_TABLES, "no table is named",
+                       statement_kind=kind)
 
     # This is the check that stops one company reading another's data. It is
     # the same refusal whether the table belongs to another tenant or does not
@@ -204,26 +233,45 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
     unknown = sorted(referenced - permitted.tables)
     if unknown:
         return Verdict(
-            False, Refusal.UNKNOWN_TABLE, ", ".join(unknown), tuple(sorted(referenced))
+            False, Refusal.UNKNOWN_TABLE, ", ".join(unknown), tuple(sorted(referenced)),
+            statement_kind=kind,
         )
+
+    # --- every column exists (§6.1) ----------------------------------------
+    # Each column is resolved to the table it comes from -- through aliases,
+    # CTEs, subqueries and stars -- against the registry. A column no table
+    # holds is refused here instead of failing in the database, and it gets
+    # the same wording as an unknown table, for the same reason.
+    resolved: exp.Expression | None = None
+    if permitted.columns is not None:
+        resolved, missing = _resolve_columns(tree, permitted.columns)
+        if missing:
+            return Verdict(
+                False, Refusal.UNKNOWN_COLUMN, missing, tuple(sorted(referenced)),
+                statement_kind=kind,
+            )
 
     # --- viewer: public columns only ---------------------------------------
     if permitted.public_only:
-        star = any(isinstance(n, exp.Star) for n in tree.find_all(exp.Star))
-        if star:
+        # COUNT(*) counts rows and reads no column, so it is allowed; any
+        # other star -- SELECT *, p.* -- must name its columns instead.
+        if any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)):
             return Verdict(
                 False, Refusal.FORBIDDEN_COLUMN,
                 "SELECT * is not available on a viewer grant; name the columns",
-                tuple(sorted(referenced)),
+                tuple(sorted(referenced)), statement_kind=kind,
             )
-        for col in tree.find_all(exp.Column):
-            name = (col.name or "").lower()
-            if not name:
-                continue
-            if name not in permitted.public_columns:
-                return Verdict(
-                    False, Refusal.FORBIDDEN_COLUMN, name, tuple(sorted(referenced))
-                )
+        # Each column is checked against the table it actually comes from:
+        # public is a property of `table.column`, not of a name. Without the
+        # registry the source cannot be known, so the answer is no.
+        private = ("the registry's columns were not given, so the source of "
+                   "each column cannot be checked" if resolved is None
+                   else _private_column(resolved, permitted.public_columns))
+        if private:
+            return Verdict(
+                False, Refusal.FORBIDDEN_COLUMN, private, tuple(sorted(referenced)),
+                statement_kind=kind,
+            )
 
     # --- shape -------------------------------------------------------------
     depth = _max_depth(tree)
@@ -231,7 +279,7 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
         return Verdict(
             False, Refusal.SUBQUERY_DEPTH,
             f"nested {depth} deep, limit is {MAX_SUBQUERY_DEPTH}",
-            tuple(sorted(referenced)),
+            tuple(sorted(referenced)), statement_kind=kind,
         )
 
     notes: list[str] = []
@@ -245,7 +293,77 @@ def validate(sql: str, permitted: Permitted) -> Verdict:
         tables=tuple(sorted(referenced)),
         normalised_sql=tree.sql(dialect=DIALECT),
         notes=notes,
+        statement_kind=kind,
     )
+
+
+def _resolve_columns(tree: exp.Expression,
+                     columns: frozenset[str]) -> tuple[exp.Expression | None, str]:
+    """The statement with every column tied to the table it comes from, and
+    "" -- or None and why a column could not be resolved against the
+    registry. Anything that cannot be checked counts as unresolved: this
+    fails closed."""
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for qualified in columns:
+        schema_name, table, column = qualified.split(".", 2)
+        schema.setdefault(schema_name, {}).setdefault(table, {})[column] = "TEXT"
+    try:
+        resolved = qualify(tree.copy(), schema=schema, dialect=DIALECT,
+                           validate_qualify_columns=True, quote_identifiers=False,
+                           identify=False, infer_schema=False)
+    except Exception as exc:  # noqa: BLE001 - sqlglot raises several types
+        return None, str(exc).splitlines()[0][:200] or type(exc).__name__
+    return resolved, ""
+
+
+def _private_column(resolved: exp.Expression, public: frozenset[str]) -> str:
+    """The first column read from a real table where it is not public, as
+    `schema.table.column`, or "". A column read from a CTE or a subquery is
+    checked where that CTE or subquery reads it, in its own scope."""
+    for scope in traverse_scope(resolved):
+        own_aliases = {select.alias_or_name.lower()
+                       for select in getattr(scope.expression, "selects", [])}
+        for column in scope.columns:
+            name = (column.name or "").lower()
+            if not column.table:
+                if name in own_aliases:
+                    continue        # ORDER BY an output name of this SELECT
+                return name or "an unnamed column"
+            source = _source_of(scope, column.table)
+            if isinstance(source, exp.Table):
+                qualified = f"{_qualified(source)}.{name}"
+                if qualified not in public:
+                    return qualified
+            elif source is None:
+                return f"{column.table}.{name}"
+    return ""
+
+
+def _source_of(scope, alias: str):
+    """What an alias names, looking outward: a correlated subquery reads the
+    tables of the query around it."""
+    while scope is not None:
+        if alias in scope.sources:
+            return scope.sources[alias]
+        scope = scope.parent
+    return None
+
+
+_KIND_NAMES = {
+    exp.Insert: "INSERT", exp.Update: "UPDATE", exp.Delete: "DELETE",
+    exp.Merge: "MERGE", exp.Create: "CREATE", exp.Drop: "DROP",
+    exp.Alter: "ALTER", exp.TruncateTable: "TRUNCATE",
+    exp.Select: "SELECT", exp.Union: "SELECT", exp.Subquery: "SELECT",
+}
+
+
+def statement_kind(node: exp.Expression) -> str:
+    """The statement's kind as a person would name it: DELETE, DROP, SELECT.
+    Never any of its text."""
+    for cls, name in _KIND_NAMES.items():
+        if isinstance(node, cls):
+            return name
+    return type(node).__name__.upper()
 
 
 def _max_depth(tree: exp.Expression, depth: int = 0) -> int:
@@ -292,3 +410,68 @@ def enforce_limit(sql: str, max_rows: int) -> str:
             pass
 
     return tree.limit(max_rows).sql(dialect=DIALECT)
+
+
+# ----------------------------------------------------- incomplete answers ----
+
+_NULL_SKIPPING = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
+
+
+def null_companion(sql: str) -> tuple[str, str] | None:
+    """For an answer that aggregates one column, the statement that counts
+    the rows the aggregate skipped because that column was NULL (§4.4
+    "Incomplete", §10.6 `incomplete`).
+
+    SUM, AVG, MIN, MAX and COUNT(column) pass over NULLs silently, so a total
+    over rows with gaps is short with nothing to say so. The companion keeps
+    the statement's FROM, JOINs and WHERE, drops grouping, ordering and
+    limits, and counts the rows where the aggregated column IS NULL.
+
+    Returns (companion SQL, "table.column"), or None when the answer is not
+    a single aggregate over a plain column. A rewrite, not a safety rule: the
+    caller validates the companion with validate() before it runs, exactly
+    like any other statement.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read=DIALECT)
+    except Exception:
+        return None
+    if not isinstance(tree, exp.Select):
+        return None
+
+    aggregates = [
+        node for projection in tree.expressions
+        for node in projection.find_all(*_NULL_SKIPPING)
+    ]
+    if len(aggregates) != 1:
+        return None
+    target = aggregates[0].this
+    if isinstance(target, exp.Distinct):
+        target = target.expressions[0] if len(target.expressions) == 1 else None
+    if not isinstance(target, exp.Column) or not target.name:
+        return None   # COUNT(*), or an expression rather than a column
+
+    column = target.copy()
+    companion = tree.copy()
+    for arg in ("group", "having", "order", "limit", "offset", "distinct",
+                "qualify", "windows"):
+        companion.set(arg, None)
+    companion.set("expressions", [
+        exp.alias_(exp.Count(this=exp.Star()), "excluded_rows")])
+    companion = companion.where(exp.Is(this=column, expression=exp.Null()))
+
+    return companion.sql(dialect=DIALECT), _column_label(tree, target)
+
+
+def _column_label(tree: exp.Select, column: exp.Column) -> str:
+    """"orders.amount" for o.amount, resolving the alias to the real table."""
+    aliases: dict[str, str] = {}
+    tables = [t for t in tree.find_all(exp.Table)]
+    for table in tables:
+        aliases[(table.alias_or_name or "").lower()] = (table.name or "").lower()
+    qualifier = (column.table or "").lower()
+    if qualifier:
+        return f"{aliases.get(qualifier, qualifier)}.{column.name}"
+    if len(tables) == 1:
+        return f"{(tables[0].name or '').lower()}.{column.name}"
+    return column.name

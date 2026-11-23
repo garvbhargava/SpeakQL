@@ -1,23 +1,25 @@
-"""Threads, schema and feedback — the smaller surfaces (§12).
+"""Threads, schema and feedback — the smaller surfaces (§10.3, §10.4).
 
 Nothing here is complicated. It is collected in one file because splitting
-four short routers across four files makes the tree harder to read, not
-easier, and §15.1's rules are about where *safety* lives rather than about
-file count.
+short routers across files makes the tree harder to read, not easier, and
+§2.3's rules are about where *safety* lives rather than about file count.
 """
 
 from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from sqlalchemy import select
 
 from api import schemas
 from app.deps import PrincipalDep, SessionDep
-from app.object_access import own_threads, resolve_message, resolve_thread
+from app.errors import ApiError
+from app.object_access import (
+    own_threads, resolve_message, resolve_person, resolve_thread,
+)
 from app.rbac import resolve_connection
-from db.entities import Feedback, Message, SchemaColumn
+from db.entities import EditableTable, Feedback, Message, SchemaColumn
 
 log = logging.getLogger("speakql.misc")
 
@@ -27,66 +29,98 @@ router_api = APIRouter(prefix="/api", tags=["threads and schema"])
 # =============================================================== threads ====
 
 @router_api.get("/threads", response_model=list[schemas.ThreadOut])
-def list_threads(principal: PrincipalDep,
-                 session: SessionDep) -> list[schemas.ThreadOut]:
-    """Own threads only. Scoped in the query, never filtered afterwards."""
+def list_threads(principal: PrincipalDep, session: SessionDep,
+                 person_id: int | None = Query(default=None)) -> list[schemas.ThreadOut]:
+    """Own threads, newest turn first. An owner may pass ?person_id= to list
+    someone else's in their own organisation (§3.3, §10.4); anyone else
+    naming another person is refused."""
+    if person_id is not None and person_id != principal.person_id:
+        if not principal.is_owner:
+            raise ApiError(status.HTTP_403_FORBIDDEN,
+                           "only an owner can list someone else's questions",
+                           code="forbidden")
+        resolve_person(session, principal, person_id)
     return [
-        schemas.ThreadOut(id=t.id, title=t.title, created_at=t.created_at)
-        for t in own_threads(session, principal)
+        schemas.ThreadOut(id=t.id, title=t.title, updated_at=t.updated_at)
+        for t in own_threads(session, principal, person_id)
     ]
 
 
-@router_api.get("/threads/{thread_id}", response_model=list[schemas.MessageOut])
-def thread_messages(thread_id: int, principal: PrincipalDep,
-                    session: SessionDep) -> list[schemas.MessageOut]:
-    thread = resolve_thread(session, principal, thread_id)
+@router_api.get("/threads/{thread_id}", response_model=schemas.ThreadDetail)
+def thread_detail(thread_id: int, principal: PrincipalDep,
+                  session: SessionDep) -> schemas.ThreadDetail:
+    """A thread and its turns. Each turn carries the terminal event that was
+    shown -- never SQL, which is not stored with a message at all."""
+    thread = resolve_thread(session, principal, thread_id, owner_may_read=True)
     rows = session.scalars(
         select(Message).where(Message.thread_id == thread.id)
-        .order_by(Message.created_at.asc())
+        .order_by(Message.created_at.asc(), Message.id.asc())
     ).all()
-    return [
-        schemas.MessageOut(id=m.id, question=m.question, created_at=m.created_at)
-        for m in rows
-    ]
+    return schemas.ThreadDetail(
+        thread=schemas.ThreadOut(id=thread.id, title=thread.title,
+                                 updated_at=thread.updated_at),
+        messages=[
+            schemas.MessageOut(id=m.id, question=m.question,
+                               resolved_question=m.resolved_question,
+                               answer=m.answer, created_at=m.created_at)
+            for m in rows
+        ],
+    )
 
 
 # ================================================================ schema ====
 
-@router_api.get("/schema/{connection_id}", response_model=list[schemas.ColumnOut])
+@router_api.get("/schema/{connection_id}", response_model=schemas.SchemaOut)
 def schema(connection_id: int, principal: PrincipalDep,
-           session: SessionDep) -> list[schemas.ColumnOut]:
-    """What this person may see of the schema.
+           session: SessionDep) -> schemas.SchemaOut:
+    """What this person may see of the schema, at their database role.
 
-    A viewer is shown only the public columns. Not greyed out -- absent, so
-    the shape of what they cannot see is not itself visible.
+    A viewer is shown only the public columns, and only tables that have
+    one. Not greyed out -- absent, so the shape of what they cannot see is
+    not itself visible.
     """
     granted = resolve_connection(session, principal, connection_id)
 
     query = select(SchemaColumn).where(SchemaColumn.connection_id == connection_id)
     if granted.is_viewer:
         query = query.where(SchemaColumn.is_public.is_(True))
+    rows = session.scalars(query.order_by(SchemaColumn.id)).all()
 
-    rows = session.scalars(
-        query.order_by(SchemaColumn.table_name, SchemaColumn.column_name)
-    ).all()
+    open_tables = {
+        (r.schema_name, r.table_name)
+        for r in session.scalars(select(EditableTable).where(
+            EditableTable.connection_id == connection_id,
+            EditableTable.editable.is_(True)))
+    }
+    correctable = granted.connection.kind == "internal" and granted.is_analyst
 
-    return [
-        schemas.ColumnOut(
-            schema_name=r.schema_name, table_name=r.table_name,
-            column_name=r.column_name, data_type=r.data_type,
-            description=r.description, is_public=r.is_public,
+    tables: dict[tuple[str, str], list[SchemaColumn]] = {}
+    for row in rows:
+        tables.setdefault((row.schema_name, row.table_name), []).append(row)
+
+    return schemas.SchemaOut(tables=[
+        schemas.SchemaTable(
+            name=table if schema_name == "public" else f"{schema_name}.{table}",
+            columns=[
+                schemas.SchemaColumnOut(name=c.column_name, data_type=c.data_type,
+                                        description=c.description,
+                                        is_public=c.is_public)
+                for c in columns
+            ],
+            is_public=any(c.is_public for c in columns),
+            editable=correctable and (schema_name, table) in open_tables,
         )
-        for r in rows
-    ]
+        for (schema_name, table), columns in sorted(tables.items())
+    ])
 
 
 # ============================================================== feedback ====
 
-@router_api.post("/feedback/{message_id}", status_code=status.HTTP_204_NO_CONTENT,
+@router_api.post("/ask/{message_id}/feedback", status_code=status.HTTP_204_NO_CONTENT,
                  response_model=None)
-def rate(message_id: int, rating: int, principal: PrincipalDep,
+def rate(message_id: int, body: schemas.FeedbackIn, principal: PrincipalDep,
          session: SessionDep) -> None:
-    """Thumbs up or down on one answer.
+    """Thumbs up or down on one answer, with an optional comment.
 
     Negatives are exported for a human review step, never used as a
     retraining trigger. A rating tells you where to look; it does not tell you
@@ -94,7 +128,7 @@ def rate(message_id: int, rating: int, principal: PrincipalDep,
     learns the wrong lesson.
     """
     message = resolve_message(session, principal, message_id)
-    value = 1 if rating > 0 else -1
+    value = 1 if body.rating == "up" else -1
 
     existing = session.scalar(select(Feedback).where(
         Feedback.message_id == message.id,
@@ -102,8 +136,9 @@ def rate(message_id: int, rating: int, principal: PrincipalDep,
     ))
     if existing is not None:
         existing.rating = value
+        existing.comment = body.comment
     else:
-        session.add(Feedback(message_id=message.id,
-                             person_id=principal.person_id, rating=value))
+        session.add(Feedback(message_id=message.id, person_id=principal.person_id,
+                             rating=value, comment=body.comment))
     session.flush()
     return None

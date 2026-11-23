@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-301%20passing-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-638%20passing-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -43,8 +43,8 @@ branch is [the README on `main`](https://github.com/garvbhargava/SpeakQL/tree/ma
 
 SpeakQL converts a plain-English business question into SQL, refuses anything
 that is not a single read-only `SELECT`, runs it under a database account that
-can only read, and returns the number, a chart, an explanation and the SQL that
-produced it.
+can only read, and returns the number, a chart and an explanation. The SQL that
+produced it never leaves the server: it is kept in `query_log` (§10.6).
 
 This branch holds the **backend only** — the API, the database layer, the four
 safety layers and the model interfaces. The interface lives on `Frontend`.
@@ -148,7 +148,7 @@ answer + chart + explanation + the SQL   →   query_log
 Both are trained in-house, on this machine, on a CPU. **Both are optional at
 runtime**: with no checkpoint the pipeline retrieves lexically and generates
 with Gemma — which is not a degraded mode so much as the off-the-shelf
-baseline the comparative study measures against. `/health` says which is
+baseline the comparative study measures against. `/api/health` says which is
 loaded.
 
 | | Model A — retrieval | Model B — generation |
@@ -367,21 +367,24 @@ from Northwind's, so an answer read from the wrong warehouse would be visibly wr
 Verify:
 
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:8000/api/health
 ```
 
 ```json
 {
   "status": "ok",
-  "version": "0.2.0",
-  "databases": { "meta": "ok", "read": "ok", "write": "ok", "edits": "ok", "uploads": "ok" },
-  "llm": { "mode": "local", "model": "gemma3:4b", "reachable": "yes" }
+  "models_ready": { "generator": true, "retriever": true },
+  "fallback_reachable": true,
+  "version": "0.3.0"
 }
 ```
 
-Health reports **per-role** status rather than one boolean, because *"the API
-is up"* and *"the read path can reach the warehouse"* are different facts, and
-the second is the one that breaks.
+Health answers 200 whenever the API is taking requests and says in the body
+what is ready (§10.5). `status` is `degraded` when any database role cannot be
+reached — which role goes to the log, not to an unauthenticated caller.
+`models_ready` says which trained model is loaded, and `fallback_reachable`
+whether Gemma answers right now: it is asked on every call, never remembered
+from startup.
 
 ### Running Gemma locally
 
@@ -390,7 +393,7 @@ make up-local     # adds the llm container
 make pull-model   # ~3 GB, once
 ```
 
-Without it the API still starts, still answers `/health`, and the explainer
+Without it the API still starts, still answers `/api/health`, and the explainer
 falls back to a deterministic sentence — a backend that refused to boot without
 a 3 GB download would make the whole demo hostage to it.
 
@@ -443,29 +446,44 @@ speakql.mail: SIGN-IN CODE for you@company.com is 418902
 
 ## API
 
-24 routes, plus `/health`. Full OpenAPI at `http://localhost:8000/docs`.
+29 routes, plus `/api/health`. Full OpenAPI at `http://localhost:8000/docs`.
 
 | Method | Route | What |
 |---|---|---|
-| `POST` | `/api/auth/start` | Send a code, and say what signing in will do; accepts an `invite_token` |
-| `POST` | `/api/auth/verify` | Check the code; sign in, create, join, or redeem the invitation |
-| `POST` | `/api/auth/refresh` | Exchange a refresh token |
-| `GET` | `/api/auth/me` | Session identity |
-| `POST` | **`/api/ask`** | The twelve steps, end to end |
-| `GET` | `/api/org` · `/api/org/people` | Organisation and its people |
-| `POST` | `/api/org/invite` | Single-use, expiring, role-fixing invitation |
-| `POST` | `/api/org/people/{id}/approve` | The owner decides who is in |
-| `POST` `DELETE` | `/api/org/people/{id}/grants` | Grant and revoke per database |
-| `GET` `POST` | `/api/connections` | List databases; register an external one (four checks, reported one by one) |
-| `POST` | `/api/connections/{id}/reindex` | Re-read a database's schema into the registry |
-| `POST` | `/api/datasets/plan` · `/load` | Upload: say what would happen, then do it |
-| `POST` | `/api/rows/edit` | Correct a value (owner writes; member proposes) |
-| `GET` `POST` | `/api/merges` | The merge queue, with the staleness check |
-| `GET` | `/api/schema/{id}` · `/api/threads` | Schema and conversation history |
-| `POST` | `/api/feedback/{message_id}` | Rate an answer |
+| `POST` | `/api/auth/signup` | Say what signing up will do, then send a code |
+| `POST` | `/api/auth/verify` | Check the signup code, then create, join or redeem an invitation |
+| `POST` | `/api/auth/login/request-otp` | Send a sign-in code to an existing account |
+| `POST` | `/api/auth/login/verify` | Check the sign-in code and start the session |
+| `POST` | `/api/auth/refresh` | A new access token for a valid refresh token |
+| `POST` | `/api/auth/logout` | End the session; the client discards its tokens |
+| `GET` | `/api/auth/me` | Who is signed in, where, with what |
+| `POST` | **`/api/ask`** | One question in; a stream of the steps and one outcome out |
+| `POST` | `/api/ask/{message_id}/clarify` | Answer a clarification; the turn resumes at step 6 |
+| `POST` | `/api/ask/{message_id}/feedback` | Thumbs up or down on one answer, with an optional comment |
+| `GET` | `/api/threads` | Own threads, newest turn first |
+| `GET` | `/api/threads/{thread_id}` | A thread and its turns, each with the outcome it had |
+| `GET` | `/api/connections` | The databases this person may ask about, at their role on each |
+| `POST` | `/api/connections` | Register an external database: host, TLS, a test query and the account's privileges, checked in order |
+| `GET` | `/api/schema/{connection_id}` | What this person may see of the schema, at their role |
+| `POST` | `/api/datasets/preview` | Read an uploaded file and say what would happen; creates nothing |
+| `POST` | `/api/datasets` | Create the table, load the rows, then reindex |
+| `POST` | `/api/rows/correct` | Correct a value: an owner's lands; a member's waits for approval |
+| `POST` | `/api/rows/undo` | An owner reverses their own correction |
+| `GET` | `/api/merges` | The merge queue: an owner sees the organisation's, a member their own |
+| `POST` | `/api/merges/{merge_id}/resolve` | Approve, reject, or apply anyway |
+| `POST` | `/api/org/tables/readonly` | Close a table to corrections, or open it again |
+| `GET` | `/api/org` | The organisation |
+| `GET` | `/api/org/people` | Its people |
+| `POST` | `/api/org/people/{person_id}/approve` | The owner decides who is in |
+| `POST` | `/api/org/invitations` | A single-use, expiring invitation that fixes the role and the grants |
+| `GET` | `/api/org/access` | Who can use which database, at which role |
+| `POST` | `/api/org/grants` | Grant one database at one role |
+| `DELETE` | `/api/org/grants/{grant_id}` | Revoke a grant (revoked, not deleted) |
+| `GET` | `/api/health` | What is ready: the databases, both models, and Gemma |
 
-`/api/ask` returns one of **five shapes**, so the interface renders each
-differently: `answer`, `clarify`, `blocked`, `refusal`, `failure`.
+`/api/ask` answers as a stream (§10.6): a `stage` event as each step starts,
+then exactly one outcome -- `answer`, `clarification`, `blocked`, `refusal` or
+`error` -- then `done`. The generated SQL is in none of them.
 
 ---
 
@@ -487,6 +505,7 @@ harder to find.
 | `LLM_MODE` | `local` | `local` or `hosted` |
 | `LLM_MODEL` | `gemma3:4b` | The only place a model is named |
 | `CONFIDENCE_THRESHOLD` | `0.55` | Below this, escalate to the fallback |
+| `RETRIEVAL_MIN_SIMILARITY` | `0.30` | Below this cosine for the best table, the question is refused at step 4 (chosen on the development split only) |
 | `FREE_EMAIL_MODE` | `personal_workspace` | `personal_workspace`, `invite_only`, `blocked` |
 | `STATEMENT_TIMEOUT_MS` | `10000` | Hard stop on any query |
 | `MAX_ROWS` | `5000` | Row cap |
@@ -627,33 +646,36 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**301 tests.** 237 of them run anywhere, without a database:
+**638 tests.** 559 of them run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
-| `test_validator.py` | 56 cases — every statement above, plus viewer restrictions, nesting, limits, and that it never raises on hostile input |
+| `test_validator.py` | 120 cases — every statement above, every column checked against the registry, a viewer's private columns through every SQL shape, nesting, limits, and that it never raises on hostile input |
 | `test_security.py` | SSRF, prompt-injection fencing, and the write path |
 | `test_isolation.py` | Per-connection routing, the `current_database()` refusal, host pinning, the password-moves-the-host bug, credential sealing, the superuser refusal, the overlay rewrite |
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
 | `test_models.py` | The seams around the two models: the input format both training and serving must agree on, ranking and cutoff, the confidence the router routes on, and that a missing checkpoint degrades instead of failing |
-| `test_api.py` | The real app end to end: sign-in, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, layer 1 |
+| `test_api.py` | The real app end to end: signup and sign-in, codes kept hashed in the database and surviving a restart, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, the §10.7 error envelope, the answer stream (twelve stages, one outcome, `done`), layer 1 and layer 2 blocks, the incomplete count, one clarification and its resumption, threads, the dates stage 3 gives a named and a relative period, grants by id, read-only tables, undo and its 409 |
+| `test_contract.py` | Exactly the §10 routes are served, with exactly the §10 request and response fields and the §10.6 stream events; voice and export are absent until step 6; no shape has a field for SQL |
+| `test_dates.py` | Named periods get explicit dates: every month, quarter, year and ISO-week form, year boundaries and leap years, what is left exactly as typed, relative periods counted from the warehouse clock (asked once, and only when needed), and training and serving rewriting a question identically |
 | `test_describe.py` | The column descriptions introspection writes, pinned for all 86 columns of the 18 tables |
 | `test_retriever_text.py` | The table text Model A embeds is identical in serving and in training, carries every column's description, and fits MiniLM's 256 tokens |
 | `test_synth.py` | The synthetic pairs: the eight suggested questions in no split, held-out shapes never trained, one SQL per question, every gold SQL past the validator |
 | `test_training.py` | The training machinery: recall@k as §12.2 defines it, the valid-query rate, crash-safe checkpoint swaps and resume, inputs shaped like what the API sends |
 
-And **64 that only Postgres can answer**, run in the container — the privilege
-assertions below, the seed's guarantees on the live warehouses, the two
-registry readers agreeing on the model's table text, plus three
+And **79 that only Postgres can answer**, run in the
+container — the privilege assertions below, the seed's guarantees on the live
+warehouses, the two registry readers agreeing on the model's table text, plus three
 suites that SQLite cannot host at all (the
 overlay lives in a *schema*, uploads create schemas, and neither exists in
 SQLite):
 
 | Suite | Covers |
 |---|---|
-| `test_corrections.py` | An owner's correction lands in the real table; a member's does not; the same query returns the member's pending value to them and the real one to everyone else; approving writes it; a merge whose row moved is refused as stale |
-| `test_ingestion.py` | Plan creates nothing; load creates, loads and reindexes in one step; commas and dd/mm/yyyy are coerced; another organisation sees neither the table nor its rows |
-| `test_permissions.py` | The two-axis matrix: what a viewer may read, that a viewer and Readout never receive the SQL, that the persona header grants nothing, and that only an owner administers |
+| `test_corrections.py` | An owner's correction lands in the real table; a member's does not; the same query returns the member's pending value to them and the real one to everyone else; approving writes it; a merge whose row moved is refused as stale with 409 and the live value, and "apply anyway" then decides it; an owner's undo writes a second row back, and an undo after the cell moved is 409 |
+| `test_ingestion.py` | Preview creates nothing; an upload creates, loads and reindexes in one step; commas and dd/mm/yyyy are coerced; another organisation sees neither the table nor its rows |
+| `test_permissions.py` | The two-axis matrix: what a viewer may read, that nobody receives the SQL in either persona while query_log keeps it, that both personas get the same rows, that asking for Workbench grants a viewer nothing, and that only an owner administers |
+| `test_no_sql.py` | A stub writes statements carrying a sentinel; every route, for every role and both personas, through every path that holds a statement, is searched for it, and query_log is checked to have it |
 | `test_seed.py` | Every seed guarantee on both warehouses, the headline numbers asked again in plain SQL, and the demo's correction of 84120 made and rolled back. Its 11 generator checks (the same run date gives the same data; later run dates keep every guarantee) need no database |
 
 ### The privilege assertions
