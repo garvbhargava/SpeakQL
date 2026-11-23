@@ -48,7 +48,8 @@ export default function Turn({ request, persona, onDone }) {
       <Ladder state={state} />
 
       {answered && (
-        <div className="mt-11">
+        // Flush under the ladder card, as in the mockup: one block, two parts.
+        <div className="-mt-1">
           <AnswerCard
             terminal={terminal}
             done={done}

@@ -113,7 +113,7 @@ export default function Shell({ title, context, right, children, footer }) {
       <div className="relative flex flex-col overflow-hidden bg-paper min-w-0">
         <header className="h-(--bar-h) flex-none flex items-center gap-12 px-22 border-b border-rule bg-panel">
           <h1 className="text-lead font-semibold m-0">{title}</h1>
-          {context && <span className="font-mono text-small text-ink3">{context}</span>}
+          {context && <span className="font-mono text-note text-ink3">{context}</span>}
           <div className="ml-auto flex items-center gap-12">{right}</div>
         </header>
         <main className="flex-auto overflow-y-auto scroll-smooth" data-testid="scroll">

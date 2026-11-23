@@ -46,6 +46,9 @@ describe('Sign-in (§3.4, §10.1)', () => {
     expect(screen.getByText(/Resend in 60s/)).toBeTruthy()
 
     await userEvent.type(screen.getByLabelText('Digit 1'), CODE)
+    // As in the mockup, nothing is sent until the person continues.
+    expect(fetchImpl.calls.some((c) => c.path === '/api/auth/login/verify')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     await screen.findByTestId('probes')
     expect(tokens.read()).toEqual({ access_token: 'mock-access-token', refresh_token: 'mock-refresh-token' })
@@ -64,7 +67,8 @@ describe('Sign-in (§3.4, §10.1)', () => {
     await userEvent.type(screen.getByLabelText('Email'), 'garv@northwind.co')
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByText('Check your email.')
-    await userEvent.type(screen.getByLabelText('Digit 1'), '000000')
+    expect(screen.getByRole('button', { name: 'Continue' }).disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Digit 1'), '000000{Enter}')
     expect((await screen.findByRole('alert')).textContent).toContain('That code is not right.')
     expect(tokens.read()).toBeNull()
     expect(screen.getByLabelText('Digit 1').value).toBe('')

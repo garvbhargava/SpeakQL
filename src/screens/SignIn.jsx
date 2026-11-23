@@ -84,8 +84,11 @@ export default function SignIn() {
     setCode(next)
     const focus = Math.min(index + Math.max(typed.length, 0), DIGITS - 1)
     if (typed) boxes.current[focus]?.focus()
-    if (next.every((d) => d !== '')) verify(next)
   }
+
+  // As in the mockup: Continue is enabled once all six digits are in, and
+  // Enter in any box does the same. Nothing is sent before the person says so.
+  const complete = code.every((d) => d !== '')
 
   return (
     <main className="h-full overflow-y-auto grid place-items-center px-38 py-30">
@@ -102,7 +105,7 @@ export default function SignIn() {
               if (EMAIL.test(email.trim()) && !busy) requestCode()
             }}
           >
-            <h2 className="text-title font-semibold tracking-title leading-tight mt-0 mb-8">
+            <h2 className="text-title font-semibold tracking-title leading-tight text-balance mt-0 mb-8">
               Ask your warehouse a question in plain English.
             </h2>
             <p className="text-ink2 mt-0 mb-20 text-body leading-loose">
@@ -158,6 +161,7 @@ export default function SignIn() {
                   onChange={(e) => type(i, e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Backspace' && !code[i] && i > 0) boxes.current[i - 1]?.focus()
+                    if (e.key === 'Enter' && complete) verify(code)
                   }}
                   className="w-46 h-54 text-center font-mono text-digit border border-rule2 rounded-r bg-panel text-ink outline-none transition focus:border-focus-edge focus:shadow-ring"
                 />
@@ -171,7 +175,15 @@ export default function SignIn() {
                 </>
               )}
             </Hint>
-            <div className="flex gap-8 mt-14">
+            <div className="flex gap-8 mt-14 flex-wrap">
+              <button
+                type="button"
+                disabled={!complete}
+                onClick={() => verify(code)}
+                className="border border-transparent rounded-r px-12 py-6 text-note bg-solid text-on-solid font-medium disabled:opacity-40"
+              >
+                Continue
+              </button>
               <button
                 type="button"
                 disabled={wait > 0 || busy}

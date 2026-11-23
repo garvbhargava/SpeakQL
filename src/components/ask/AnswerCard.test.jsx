@@ -87,6 +87,34 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.queryByTestId('low-confidence')).toBeNull()
   })
 
+  it('marks the low-confidence number "Assumption made", and only that one (mockup)', () => {
+    const { unmount } = card('lowconf')
+    expect(screen.getByTestId('assumption-chip').textContent).toBe('Assumption made')
+    unmount()
+    card('sales')
+    expect(screen.queryByTestId('assumption-chip')).toBeNull()
+  })
+
+  it('right-aligns the heading of a column of numbers (mockup)', () => {
+    card('sales')
+    const heads = within(screen.getByTestId('rows')).getAllByRole('columnheader')
+    expect(heads[0].className).toContain('text-left') // region_name
+    expect(heads[1].className).toContain('text-right') // total_sales
+  })
+
+  it('says layer 3 would have refused a write too, and only for a write', () => {
+    const { unmount } = card('destructive')
+    expect(screen.getByTestId('layer-3-note').textContent).toContain('speakql_ro holds no DELETE privilege')
+    unmount()
+    card('creds')
+    expect(screen.queryByTestId('layer-3-note')).toBeNull()
+  })
+
+  it('asks "Was this right?" under a refusal, as under an answer', () => {
+    card('refuse')
+    expect(screen.getByText('Was this right?')).toBeTruthy()
+  })
+
   it('never shows the amber strip on a confident answer', () => {
     card('sales')
     expect(screen.queryByTestId('low-confidence')).toBeNull()

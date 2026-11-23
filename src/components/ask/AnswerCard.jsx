@@ -38,7 +38,9 @@ export default function AnswerCard({ terminal, done, persona, onChoose, choosing
       {terminal.type === 'clarification' && (
         <Clarification clarification={payload} latencyMs={latencyMs} onChoose={onChoose} choosing={choosing} />
       )}
-      {terminal.type === 'refusal' && <Refusal refusal={payload} latencyMs={latencyMs} />}
+      {terminal.type === 'refusal' && (
+        <Refusal refusal={payload} latencyMs={latencyMs} messageId={done?.message_id} />
+      )}
     </article>
   )
 }
@@ -65,13 +67,18 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
         note={workbench ? undefined : READOUT_NOTE}
       />
       <div className="px-18 pt-16 pb-18">
-        <div className="flex items-baseline gap-11 flex-wrap mb-3">
+        <div className="flex items-baseline gap-11 flex-wrap mb-14">
           <span
             className="font-mono text-headline font-medium tracking-headline leading-headline tabular-nums"
             data-testid="headline"
           >
             {answer.headline}
           </span>
+          {seal.escalated && (
+            <span data-testid="assumption-chip">
+              <Chip tone="awaiting">Assumption made</Chip>
+            </span>
+          )}
           {incomplete && (
             <span className="font-mono text-chip text-caution">
               short — {plural(incomplete.excluded_rows, 'row')} {incomplete.excluded_rows === 1 ? 'has' : 'have'} no value
@@ -80,7 +87,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
         </div>
 
         {seal.escalated && (
-          <Strip tone="caution" className="mt-12 mb-15" data-testid="low-confidence">
+          <Strip tone="caution" className="mb-15" data-testid="low-confidence">
             <b className="text-ink font-semibold">Low confidence.</b> The local model was not sure of
             its query, so Gemma wrote this one instead. Check how the question was read before you
             quote the number.
@@ -88,7 +95,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
         )}
 
         {incomplete && (
-          <Strip tone="caution" className="mt-12 mb-15" data-testid="incomplete">
+          <Strip tone="caution" className="mb-15" data-testid="incomplete">
             {plural(incomplete.excluded_rows, 'row')} {incomplete.excluded_rows === 1 ? 'has' : 'have'} no
             value in <code className="text-code">{incomplete.column}</code>.{' '}
             <b className="text-ink font-semibold">
@@ -116,6 +123,8 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
 
 function Rows({ rows, truncated }) {
   const columns = columnsOf(rows)
+  // A column of numbers is right-aligned, heading and cells alike (mockup).
+  const numeric = (c) => rows.some((r) => typeof r[c] === 'number')
   return (
     <section className="mt-4">
       <div className="flex justify-between items-baseline gap-10 mb-8">
@@ -134,7 +143,10 @@ function Rows({ rows, truncated }) {
                 {columns.map((c) => (
                   <th
                     key={c}
-                    className="font-mono text-eyebrow tracking-caps uppercase text-ink3 text-left font-normal px-12 py-8 bg-sunk border-b border-rule whitespace-nowrap"
+                    className={
+                      'font-mono text-eyebrow tracking-caps uppercase text-ink3 font-normal px-12 py-8 bg-sunk ' +
+                      `border-b border-rule whitespace-nowrap ${numeric(c) ? 'text-right' : 'text-left'}`
+                    }
                   >
                     {c}
                   </th>
@@ -214,6 +226,11 @@ function Feedback({ messageId }) {
 
 // -------------------------------------------------------------- blocked --
 
+// Statement kinds that write or change structure. speakql_ro, the role every
+// read runs under, holds none of these privileges (§9.2), so for these the
+// database itself would have refused too (mockup, destructive probe).
+const WRITES = ['DELETE', 'UPDATE', 'INSERT', 'MERGE', 'DROP', 'TRUNCATE', 'ALTER', 'CREATE', 'GRANT', 'REVOKE', 'COPY']
+
 const LAYERS = [
   [1, 'Intent gatekeeper', 'before generation'],
   [2, 'AST validator', 'after generation'],
@@ -271,6 +288,13 @@ function Blocked({ blocked, latencyMs }) {
             )
           })}
         </ol>
+        {layer === 2 && kind && WRITES.includes(kind.toUpperCase()) && (
+          <Strip tone="blocked" className="mt-14" data-testid="layer-3-note">
+            <b className="text-ink font-semibold">Even if the validator had passed it</b>, layer 3 would
+            have failed it at the database: <code className="text-code">speakql_ro</code> holds no {kind}{' '}
+            privilege of any kind.
+          </Strip>
+        )}
       </div>
     </>
   )
@@ -312,7 +336,7 @@ function Clarification({ clarification, latencyMs, onChoose, choosing }) {
 
 // -------------------------------------------------------------- refusal --
 
-function Refusal({ refusal, latencyMs }) {
+function Refusal({ refusal, latencyMs, messageId }) {
   return (
     <>
       <SealBand tone="refusal" latencyMs={latencyMs} />
@@ -320,9 +344,10 @@ function Refusal({ refusal, latencyMs }) {
         <p className="text-body leading-prose mt-0 mb-13 max-w-measure" data-testid="reason">
           {refusal.reason}
         </p>
-        <Strip data-testid="would-need">
+        <Strip className="mb-14" data-testid="would-need">
           <b className="text-ink font-semibold">What would make this answerable:</b> {refusal.would_need}
         </Strip>
+        <Feedback messageId={messageId} />
       </div>
     </>
   )

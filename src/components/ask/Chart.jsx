@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { formatCell } from '../../screens/ask/answer.js'
 
 /**
@@ -13,9 +14,28 @@ import { formatCell } from '../../screens/ask/answer.js'
  */
 
 const ROW_H = 26
-const LABEL_W = 120
-const VALUE_W = 110
-const WIDTH = 640
+const LABEL_MIN = 66 // the mockup's label column
+const CHAR_W = 6.7 // one character of 11px IBM Plex Mono
+const GAP = 11
+const FALLBACK_WIDTH = 640 // until the card has been measured
+
+/** The width the chart has to fill, measured, so the SVG is drawn 1:1 and
+ *  its text is never scaled up or down with the card. */
+function useWidth() {
+  const ref = useRef(null)
+  const [width, setWidth] = useState(FALLBACK_WIDTH)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    const measure = () => el.clientWidth > 0 && setWidth(el.clientWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, width]
+}
 
 export default function Chart({ chart, rows }) {
   if (!chart || !rows?.length) return null
@@ -30,47 +50,42 @@ export default function Chart({ chart, rows }) {
 }
 
 function Bars({ points, label, value }) {
+  const [ref, width] = useWidth()
+  const labels = points.map((p) => truncate(formatCell(p.label) ?? '—', 24))
+  const values = points.map((p) => formatCell(p.value))
+  const labelW = Math.max(LABEL_MIN, Math.max(...labels.map((t) => t.length)) * CHAR_W)
+  const valueW = Math.max(...values.map((t) => t.length)) * CHAR_W + 9
+  const track = Math.max(40, width - labelW - GAP - valueW)
   const max = Math.max(...points.map((p) => Math.abs(p.value))) || 1
-  const track = WIDTH - LABEL_W - VALUE_W - 22
   const height = points.length * ROW_H
   return (
-    <figure className="mt-4 mb-16 mx-0" data-testid="chart" data-chart="bar">
+    <figure ref={ref} className="mt-4 mb-16 mx-0" data-testid="chart" data-chart="bar">
       <svg
-        viewBox={`0 0 ${WIDTH} ${height}`}
-        width="100%"
+        viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
         role="img"
         aria-label={`Bar chart of ${value} by ${label}`}
-        className="block max-w-640"
+        className="block"
       >
         {points.map((p, i) => {
           const y = i * ROW_H
           const w = Math.max(1, (Math.abs(p.value) / max) * track)
           return (
-            <g key={`${p.label}-${i}`}>
-              <text
-                x={LABEL_W}
-                y={y + ROW_H / 2}
-                dy="0.35em"
-                textAnchor="end"
-                className="fill-ink2 font-mono text-chip"
-              >
-                {truncate(formatCell(p.label) ?? '—', 16)}
+            <g key={`${labels[i]}-${i}`}>
+              <text x={labelW} y={y + ROW_H / 2} dy="0.35em" textAnchor="end" className="fill-ink2 font-mono text-chip">
+                {labels[i]}
               </text>
               <rect
-                x={LABEL_W + 11}
+                x={labelW + GAP}
                 y={y + (ROW_H - 15) / 2}
                 width={w}
                 height={15}
                 rx={1}
                 className={p.value < 0 ? 'fill-s2' : 'fill-s1'}
               />
-              <text
-                x={LABEL_W + 11 + w + 9}
-                y={y + ROW_H / 2}
-                dy="0.35em"
-                className="fill-ink2 font-mono text-chip"
-              >
-                {formatCell(p.value)}
+              <text x={labelW + GAP + w + 9} y={y + ROW_H / 2} dy="0.35em" className="fill-ink2 font-mono text-chip">
+                {values[i]}
               </text>
             </g>
           )
@@ -81,6 +96,7 @@ function Bars({ points, label, value }) {
 }
 
 function Line({ points, label, value }) {
+  const [ref, WIDTH] = useWidth()
   const height = 180
   const pad = { left: 70, right: 16, top: 12, bottom: 26 }
   const values = points.map((p) => p.value)
@@ -94,13 +110,14 @@ function Line({ points, label, value }) {
   const last = points.length - 1
 
   return (
-    <figure className="mt-4 mb-16 mx-0" data-testid="chart" data-chart="line">
+    <figure ref={ref} className="mt-4 mb-16 mx-0" data-testid="chart" data-chart="line">
       <svg
         viewBox={`0 0 ${WIDTH} ${height}`}
-        width="100%"
+        width={WIDTH}
+        height={height}
         role="img"
         aria-label={`Line chart of ${value} over ${label}`}
-        className="block max-w-640"
+        className="block"
       >
         <line x1={pad.left} x2={WIDTH - pad.right} y1={y(lo)} y2={y(lo)} className="stroke-rule" />
         <line x1={pad.left} x2={WIDTH - pad.right} y1={y(hi)} y2={y(hi)} className="stroke-rule" />

@@ -35,8 +35,9 @@ export default function Ladder({ state }) {
     <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="ladder">
       {summary ? (
         <div className="flex items-center gap-9 px-12 py-9 font-mono text-chip text-ink2 animate-fade">
-          <span className={summary.tone} aria-hidden="true">
-            {summary.glyph}
+          {/* The pipeline did its job whatever the outcome: the mockup's tick. */}
+          <span className="text-verified" aria-hidden="true">
+            ✓
           </span>
           <span data-testid="ladder-summary">{summary.text}</span>
         </div>
@@ -73,19 +74,17 @@ function summarise({ terminal, done, lastStep }) {
   const time = formatMs(done.latency_ms)
   const { type, payload } = terminal
   if (type === 'answer')
-    return { glyph: '✓', tone: 'text-verified', text: routeSummary(payload.seal, time) }
+    return { text: routeSummary(payload.seal, time) }
   if (type === 'clarification')
-    return { glyph: '?', tone: 'text-clarify', text: `paused at step ${lastStep ?? 5} — asking back · ${time}` }
+    return { text: `paused at step ${lastStep ?? 5} — asking back · ${time}` }
   if (type === 'blocked')
     return {
-      glyph: '✕',
-      tone: 'text-blocked',
       text:
         payload.layer === 1
           ? `blocked at layer 1 — before generation · ${time}`
           : `blocked at layer ${payload.layer} — nothing reached the database · ${time}`,
     }
   if (type === 'refusal')
-    return { glyph: '–', tone: 'text-refusal', text: `refused — the data cannot answer it · ${time}` }
+    return { text: `refused — the data cannot answer it · ${time}` }
   return null
 }

@@ -71,7 +71,7 @@ export default function Ask() {
             disabled={personaLocked && value !== 'readout'}
             onClick={() => setPersona(value)}
             className={
-              'px-10 py-5 font-mono text-seal tracking-caps uppercase whitespace-nowrap transition-colors disabled:opacity-35 ' +
+              'px-10 py-5 font-mono text-seal tracking-mode uppercase whitespace-nowrap transition-colors disabled:opacity-35 ' +
               (persona === value ? 'bg-solid text-on-solid font-medium' : 'text-ink2')
             }
           >
@@ -161,7 +161,7 @@ export default function Ask() {
               className="text-left px-13 py-11 border border-rule rounded-r bg-panel transition hover:border-ink2 hover:bg-sunk hover:-translate-y-1"
               data-testid="probe"
             >
-              <span className="block font-mono text-tag tracking-chip uppercase text-ink3 mb-4">{probe.label}</span>
+              <span className="block font-mono text-tag tracking-mode uppercase text-ink3 mb-4">{probe.label}</span>
               <span className="text-small font-medium">{probe.question}</span>
             </button>
           ))}
