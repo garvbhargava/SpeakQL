@@ -27,6 +27,7 @@ import pytest
 from core import question_handler, visualiser
 from core.context_resolver import resolve
 from core.explainer import explain
+from core.llm_client import Completion, LLMClient
 from core.question_handler import Intent
 from core.visualiser import ChartType
 
@@ -192,3 +193,33 @@ def test_the_explanation_names_where_the_numbers_came_from():
     )
     assert explanation.source_columns == ("public.shipments",)
     assert "3" in explanation.text
+
+
+class _Gemma(LLMClient):
+    """A model that answers with a fixed sentence and counts its calls."""
+
+    def __init__(self, says: str) -> None:
+        super().__init__(mode="local", model="gemma3:4b", endpoint="http://unused")
+        self.says, self.calls = says, 0
+
+    def complete(self, prompt, *, temperature=0.0, max_tokens=512):
+        self.calls += 1
+        return Completion(text=self.says, model=self.model, elapsed_ms=1)
+
+
+@pytest.mark.parametrize("columns, rows, sentence", [
+    # Asked live on 24 Nov: zero rows, and Gemma wrote a forecast.
+    (["temperature"], [], "Nothing in this database matched the question."),
+    # Harbor Supply's revenue asked on Northwind: SUM over no rows is one
+    # NULL, and Gemma wrote $1,234,567.89.
+    (["total_amount"], [(None,)],
+     "Nothing in this database gave a value for the question."),
+])
+def test_an_empty_result_gets_a_fixed_sentence_and_no_model_call(columns, rows, sentence):
+    gemma = _Gemma("Harbor Supply's revenue was $1,234,567.89.")
+    explanation = explain("What was Harbor Supply's revenue?", "SELECT ...", columns, rows,
+                          source_columns=("public.orders.amount",), client=gemma)
+    assert gemma.calls == 0
+    assert explanation.generated is False
+    assert explanation.text == sentence + " Looked in public.orders.amount."
+    assert "Harbor" not in explanation.text, "it never confirms what was asked about exists"

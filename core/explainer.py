@@ -66,6 +66,12 @@ def explain(
     `source_columns` comes from the schema registry and is inserted by this
     module, never taken from the model's output.
     """
+    if _nothing_found(rows):
+        # Nothing to explain, so nothing for a model to embellish: asked about
+        # an empty result, Gemma wrote a temperature, a server version and a
+        # churn rate that no row held (§11.4 Harbor row; CLAUDE.md rule 7).
+        return _nothing_matched(rows, source_columns)
+
     if client is None:
         return _deterministic(question, columns, rows, source_columns)
 
@@ -93,6 +99,23 @@ def explain(
         generated=True,
         model=completion.model,
     )
+
+
+def _nothing_found(rows: list[tuple]) -> bool:
+    """No rows, or rows with no value in them: what an aggregate over nothing
+    returns (SUM of no rows is one row holding NULL)."""
+    return all(value is None for row in rows for value in row)
+
+
+def _nothing_matched(rows: list[tuple], source_columns: tuple[str, ...]) -> Explanation:
+    """The fixed sentence for an empty result. It says nothing matched and
+    no more -- in particular it never confirms that what was asked about
+    exists somewhere else."""
+    text = ("Nothing in this database matched the question." if not rows else
+            "Nothing in this database gave a value for the question.")
+    if source_columns:
+        text += " Looked in " + ", ".join(source_columns) + "."
+    return Explanation(text=text, source_columns=source_columns, generated=False)
 
 
 def _render_sample(columns: list[str], rows: list[tuple]) -> str:
