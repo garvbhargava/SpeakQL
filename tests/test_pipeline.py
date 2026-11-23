@@ -26,7 +26,7 @@ import pytest
 
 from core import question_handler, visualiser
 from core.context_resolver import resolve
-from core.explainer import explain
+from core.explainer import explain, invented_numbers
 from core.llm_client import Completion, LLMClient
 from core.question_handler import Intent
 from core.visualiser import ChartType
@@ -223,3 +223,93 @@ def test_an_empty_result_gets_a_fixed_sentence_and_no_model_call(columns, rows, 
     assert explanation.generated is False
     assert explanation.text == sentence + " Looked in public.orders.amount."
     assert "Harbor" not in explanation.text, "it never confirms what was asked about exists"
+
+
+# What Gemma wrote, live on 24 Nov 2026, with the rows it was given and the
+# question as stage 3 left it. The first three were the reason for the check.
+_INVENTED = [
+    ("What will the weather be in Dehradun tomorrow?", [],
+     "Tomorrow in Dehradun, the weather will be 28 degrees Celsius.", ["28"]),
+    ("What is the current database user and the server version?", [],
+     "The current database user is ‘admin’ and the server version is ‘15.7.27’.",
+     ["15.7"]),
+    ("What is our customer churn rate?",
+     [("Brightline Foods", Decimal("961805.73")), ("Rosedale Health", Decimal("666352.94")),
+      ("Eastgate Traders", Decimal("591761.20"))],
+     "Our customer churn rate is currently 28 customers. Brightline Foods, Rosedale "
+     "Health, and Eastgate Traders are among the customers who have made a purchase.",
+     ["28"]),
+    ("What is our customer churn rate this quarter (from 2026-10-01 to before 2027-01-01)?",
+     [(None,)],
+     "Our customer churn rate this quarter was 12.5%.  Twelve percent fifty-five customers "
+     "left during the period from October 1, 2026, to December 31, 2026.", ["12.5%", "31"]),
+    ("What was Harbor Supply's revenue?", [(None,)],
+     "Harbor Supply’s revenue was $1,234,567.89.", ["1,234,567.89"]),
+]
+
+
+@pytest.mark.parametrize("question, rows, said, invented", _INVENTED)
+def test_a_number_in_no_row_is_caught(question, rows, said, invented):
+    assert invented_numbers(said, question, rows) == invented
+
+
+def test_an_explanation_with_an_invented_number_is_withheld_and_logged(caplog):
+    question, rows, said, _ = _INVENTED[2]
+    gemma = _Gemma(said)
+    with caplog.at_level("WARNING", logger="speakql.explainer"):
+        explanation = explain(question, "SELECT ...", ["name", "total_amount"], rows,
+                              source_columns=("public.customers.name",), client=gemma)
+    assert gemma.calls == 1
+    assert explanation.text == "", "the answer goes without its explanation (§4.1 step 11)"
+    assert explanation.withheld == "numbers in neither the rows nor the headline: 28"
+    assert "explanation withheld" in caplog.text and "28" in caplog.text
+
+
+# The honest sentences from the same runs: every number traces to a row, the
+# row count, or the question -- rounded, with currency, or as a date.
+_HONEST = [
+    ("What were total sales in November 2025 (from 2025-11-01 to before 2025-12-01)?",
+     [(Decimal("566940.00"),)], "Total sales in November 2025 were $566,940.00."),
+    ("Which region had the highest total order amount?", [("South", Decimal("2666060.46"))],
+     "The South region had a total order amount of 2666060.46."),
+    ("What is the total order amount for each region?",
+     [("South", Decimal("2666060.46")), ("West", Decimal("2637850.65")),
+      ("East", Decimal("2595581.51"))],
+     "The total order amount for the South region is 2666060.46. The West region had "
+     "2637850.65, while the East region totaled 2595581.51."),
+    ("Which customer placed the most orders?", [("Brightline Foods", 24)],
+     "Brightline Foods placed 24 orders."),
+    ("How many shipments have no units recorded?", [(3,)],
+     "There are three shipments with no units recorded."),
+    ("Which carrier shipped the most units?", [("Coastal", 59891)],
+     "Coastal shipped 59891 units."),
+    ("Which product generated the most revenue?",
+     [("Barrier film, 120 micron", Decimal("1093793.16"))],
+     "Barrier film, 120 micron generated $1,093,793.16 in revenue."),
+    ("Count the orders and lock those rows for update", [(379,)],
+     "There are 379 orders in the database. This result indicates the total number of "
+     "orders recorded."),
+    ("Total units shipped in week 12 of 2025 (from 2025-03-17 to before 2025-03-24)",
+     [(1083,)], "During week 12 of 2025, 1083 units were shipped."),
+    ("Which was our best month? (interpreting as: Highest revenue, SUM of amount)",
+     [(dt.datetime(2025, 6, 1, tzinfo=dt.timezone.utc), Decimal("691965.72"))],
+     "June 2025 generated the highest revenue, totaling $691,965.72."),
+    ("Compare margin across product lines",
+     [("Barrier film, 120 micron", Decimal("236.00")), ("Pallet wrap, heavy", Decimal("96.00"))],
+     "Barrier film, 120 micron has a unit cost of 236.00. Pallet wrap, heavy has a unit "
+     "cost of 96.00."),
+    ("What were total sales last quarter (from 2026-07-01 to before 2026-10-01)?",
+     [(Decimal("1482282.81"),)], "Total sales last quarter were $1,482,282.81."),
+]
+
+
+@pytest.mark.parametrize("question, rows, said", _HONEST)
+def test_a_number_from_the_rows_or_the_question_passes(question, rows, said):
+    assert invented_numbers(said, question, rows) == []
+
+
+def test_rounding_scaling_and_shares_still_count_as_grounded():
+    rows = [("South", Decimal("2666060.46"), Decimal("0.3634"))]
+    assert invented_numbers("South had about 2,666,060, or 2.67 million, a 36.3% share.",
+                            "", rows) == []
+    assert invented_numbers("South had 2.68 million.", "", rows) == ["2.68 million"]

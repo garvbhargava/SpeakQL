@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import decimal
 import logging
+import re
 from dataclasses import dataclass
 
 from core.llm_client import LLMClient, LLMUnavailable, build_prompt
@@ -35,6 +36,7 @@ class Explanation:
     source_columns: tuple[str, ...]
     generated: bool          # False means the deterministic fallback wrote it
     model: str | None = None
+    withheld: str | None = None   # why the model's sentence was not sent
 
 
 _INSTRUCTION = """\
@@ -93,12 +95,78 @@ def explain(
     if not text:
         return _deterministic(question, columns, rows, source_columns)
 
+    invented = invented_numbers(text, question, rows)
+    if invented:
+        # §4.1 step 11, on failure: the answer goes without its explanation,
+        # and the reason is logged. A number nobody can trace is worse than
+        # no sentence at all.
+        reason = ("numbers in neither the rows nor the headline: "
+                  + ", ".join(invented))
+        log.warning("explanation withheld, %s", reason)
+        return Explanation(text="", source_columns=source_columns, generated=True,
+                           model=completion.model, withheld=reason)
+
     return Explanation(
         text=text,
         source_columns=source_columns,
         generated=True,
         model=completion.model,
     )
+
+
+# A number as an explanation writes it: 566,940.00 · 1083 · 12.5% · 2.67 million.
+# Not preceded by a letter, digit or point, so the 4 of "Q4" and the 27 of
+# "15.7.27" are not read as numbers of their own.
+_NUMBER = re.compile(
+    r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"
+    r"(\s*(?:%|per ?cent\b|thousand\b|million\b|billion\b))?", re.I)
+_SCALES = {"thousand": [decimal.Decimal(10) ** -3], "million": [decimal.Decimal(10) ** -6],
+           "billion": [decimal.Decimal(10) ** -9], "%": [1, 100], "percent": [1, 100],
+           "per cent": [1, 100], "": [1]}
+
+
+def _numbers_in(text: str) -> list[decimal.Decimal]:
+    return [decimal.Decimal(m.group(1).replace(",", "") + (m.group(2) or ""))
+            for m in _NUMBER.finditer(text)]
+
+
+def invented_numbers(text: str, question: str, rows: list[tuple]) -> list[str]:
+    """The numbers in `text` found in neither the rows nor the headline.
+
+    The headline is a row's value or the row count, so both are allowed, and
+    so is any number in the question itself -- its year, its week -- which
+    the person wrote. A number may be rounded ("2,666,060" for 2666060.46),
+    scaled ("2.67 million") or a share shown as a percentage. Numbers written
+    in words are not checked.
+    """
+    allowed = {decimal.Decimal(len(rows))}
+    allowed.update(_numbers_in(question))
+    for row in rows:
+        for value in row:
+            if isinstance(value, bool) or value is None:
+                continue
+            if isinstance(value, (int, float, decimal.Decimal)):
+                allowed.add(abs(decimal.Decimal(str(value))))
+            else:
+                allowed.update(_numbers_in(str(value)))
+
+    invented = []
+    for m in _NUMBER.finditer(text):
+        written = decimal.Decimal(m.group(1).replace(",", "") + (m.group(2) or ""))
+        places = decimal.Decimal(1).scaleb(-len((m.group(2) or ".")[1:]))
+        scale = (m.group(3) or "").strip().lower()
+        factors = _SCALES.get(scale, [1])
+        if not any(_rounds_to(a * f, places, written) for a in allowed for f in factors):
+            invented.append(m.group(0).strip())
+    return invented
+
+
+def _rounds_to(value: decimal.Decimal, places: decimal.Decimal,
+               written: decimal.Decimal) -> bool:
+    try:
+        return value.quantize(places, rounding=decimal.ROUND_HALF_UP) == written
+    except decimal.InvalidOperation:   # too many digits to round there: not a match
+        return False
 
 
 def _nothing_found(rows: list[tuple]) -> bool:
