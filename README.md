@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-559%20passing-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-638%20passing-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -450,25 +450,40 @@ speakql.mail: SIGN-IN CODE for you@company.com is 418902
 
 | Method | Route | What |
 |---|---|---|
-| `POST` | `/api/auth/start` | Send a code, and say what signing in will do; accepts an `invite_token` |
-| `POST` | `/api/auth/verify` | Check the code; sign in, create, join, or redeem the invitation |
-| `POST` | `/api/auth/refresh` | Exchange a refresh token |
-| `GET` | `/api/auth/me` | Session identity |
-| `POST` | **`/api/ask`** | The twelve steps, end to end |
-| `GET` | `/api/org` · `/api/org/people` | Organisation and its people |
-| `POST` | `/api/org/invite` | Single-use, expiring, role-fixing invitation |
-| `POST` | `/api/org/people/{id}/approve` | The owner decides who is in |
-| `POST` `DELETE` | `/api/org/people/{id}/grants` | Grant and revoke per database |
-| `GET` `POST` | `/api/connections` | List databases; register an external one (four checks, reported one by one) |
-| `POST` | `/api/connections/{id}/reindex` | Re-read a database's schema into the registry |
-| `POST` | `/api/datasets/plan` · `/load` | Upload: say what would happen, then do it |
-| `POST` | `/api/rows/edit` | Correct a value (owner writes; member proposes) |
-| `GET` `POST` | `/api/merges` | The merge queue, with the staleness check |
-| `GET` | `/api/schema/{id}` · `/api/threads` | Schema and conversation history |
-| `POST` | `/api/feedback/{message_id}` | Rate an answer |
+| `POST` | `/api/auth/signup` | Say what signing up will do, then send a code |
+| `POST` | `/api/auth/verify` | Check the signup code, then create, join or redeem an invitation |
+| `POST` | `/api/auth/login/request-otp` | Send a sign-in code to an existing account |
+| `POST` | `/api/auth/login/verify` | Check the sign-in code and start the session |
+| `POST` | `/api/auth/refresh` | A new access token for a valid refresh token |
+| `POST` | `/api/auth/logout` | End the session; the client discards its tokens |
+| `GET` | `/api/auth/me` | Who is signed in, where, with what |
+| `POST` | **`/api/ask`** | One question in; a stream of the steps and one outcome out |
+| `POST` | `/api/ask/{message_id}/clarify` | Answer a clarification; the turn resumes at step 6 |
+| `POST` | `/api/ask/{message_id}/feedback` | Thumbs up or down on one answer, with an optional comment |
+| `GET` | `/api/threads` | Own threads, newest turn first |
+| `GET` | `/api/threads/{thread_id}` | A thread and its turns, each with the outcome it had |
+| `GET` | `/api/connections` | The databases this person may ask about, at their role on each |
+| `POST` | `/api/connections` | Register an external database: host, TLS, a test query and the account's privileges, checked in order |
+| `GET` | `/api/schema/{connection_id}` | What this person may see of the schema, at their role |
+| `POST` | `/api/datasets/preview` | Read an uploaded file and say what would happen; creates nothing |
+| `POST` | `/api/datasets` | Create the table, load the rows, then reindex |
+| `POST` | `/api/rows/correct` | Correct a value: an owner's lands; a member's waits for approval |
+| `POST` | `/api/rows/undo` | An owner reverses their own correction |
+| `GET` | `/api/merges` | The merge queue: an owner sees the organisation's, a member their own |
+| `POST` | `/api/merges/{merge_id}/resolve` | Approve, reject, or apply anyway |
+| `POST` | `/api/org/tables/readonly` | Close a table to corrections, or open it again |
+| `GET` | `/api/org` | The organisation |
+| `GET` | `/api/org/people` | Its people |
+| `POST` | `/api/org/people/{person_id}/approve` | The owner decides who is in |
+| `POST` | `/api/org/invitations` | A single-use, expiring invitation that fixes the role and the grants |
+| `GET` | `/api/org/access` | Who can use which database, at which role |
+| `POST` | `/api/org/grants` | Grant one database at one role |
+| `DELETE` | `/api/org/grants/{grant_id}` | Revoke a grant (revoked, not deleted) |
+| `GET` | `/api/health` | What is ready: the databases, both models, and Gemma |
 
-`/api/ask` returns one of **five shapes**, so the interface renders each
-differently: `answer`, `clarify`, `blocked`, `refusal`, `failure`.
+`/api/ask` answers as a stream (§10.6): a `stage` event as each step starts,
+then exactly one outcome -- `answer`, `clarification`, `blocked`, `refusal` or
+`error` -- then `done`. The generated SQL is in none of them.
 
 ---
 
@@ -631,11 +646,11 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**559 tests.** 480 of them run anywhere, without a database:
+**638 tests.** 559 of them run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
-| `test_validator.py` | 56 cases — every statement above, plus viewer restrictions, nesting, limits, and that it never raises on hostile input |
+| `test_validator.py` | 120 cases — every statement above, every column checked against the registry, a viewer's private columns through every SQL shape, nesting, limits, and that it never raises on hostile input |
 | `test_security.py` | SSRF, prompt-injection fencing, and the write path |
 | `test_isolation.py` | Per-connection routing, the `current_database()` refusal, host pinning, the password-moves-the-host bug, credential sealing, the superuser refusal, the overlay rewrite |
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
