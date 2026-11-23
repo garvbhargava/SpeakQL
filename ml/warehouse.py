@@ -4,16 +4,26 @@ Not typed out again here. If the schema and the training data can disagree,
 one day they will -- and the symptom is a model that quietly writes SQL for a
 table that no longer looks like that.
 
+Read exactly as the API reads it (api/routes_ask.py, _registry_columns): every
+column with its description and nullability, in id order. Both models see that
+order and those descriptions at serving time, so training has to see the same.
+tests/test_retriever_text.py holds the two readers to identical table text.
+
 The registry is also checked against the warehouse it describes before it is
 returned. It is written by the bootstrap, so a registry left from before the
 warehouse changed -- six tables, where §11.4 now has 18 -- would train both
 models on a warehouse that no longer exists. Training stops instead.
+
+ml/ and app/ exchange files only, never imports (§2.3): this module reads the
+registry through its own connection and shares nothing with app/. It shares
+core/'s Column and table_document, the existing contract with ml/.
 """
 
 from __future__ import annotations
 
 import os
 
+from core.schema_retriever import Column, table_document
 from ml.paths import BACKEND
 
 CONNECTION = "northwind_sales"
@@ -32,9 +42,8 @@ def _dsn(name: str) -> str:
     return dsn
 
 
-def warehouse_schema(connection: str = CONNECTION
-                     ) -> tuple[dict[str, list[str]], list[dict]]:
-    """({table: [column, ...]}, [foreign key, ...]) for one connection."""
+def registry_columns(connection: str = CONNECTION) -> list[Column]:
+    """Every registry column of one connection, in id order, as core's Column."""
     from sqlalchemy import create_engine, text  # noqa: PLC0415
 
     engine = create_engine(_dsn("META_DSN"), future=True)
@@ -44,7 +53,8 @@ def warehouse_schema(connection: str = CONNECTION
                 "SELECT database_name FROM connections WHERE name = :name"
             ), {"name": connection}).scalar()
             rows = conn.execute(text(
-                "SELECT r.table_name, r.column_name, r.references_to "
+                "SELECT r.schema_name, r.table_name, r.column_name, r.data_type, "
+                "       r.description, r.is_public, r.references_to, r.is_nullable "
                 "FROM schema_registry r JOIN connections c ON c.id = r.connection_id "
                 "WHERE c.name = :name AND r.schema_name = 'public' ORDER BY r.id"
             ), {"name": connection}).all()
@@ -55,23 +65,49 @@ def warehouse_schema(connection: str = CONNECTION
         raise SystemExit(
             f"no registry rows for {connection!r}; run the bootstrap first")
 
+    columns = [
+        Column(schema_name=schema_name, table_name=table_name,
+               column_name=column_name, data_type=data_type,
+               description=description, is_public=is_public,
+               references_to=references_to, is_nullable=is_nullable)
+        for (schema_name, table_name, column_name, data_type, description,
+             is_public, references_to, is_nullable) in rows
+    ]
+    _matches_the_warehouse(connection, database, columns)
+    return columns
+
+
+def table_documents(columns: list[Column]) -> dict[str, str]:
+    """{table: the text Model A embeds for it}, built as the API builds it:
+    the table's columns in registry order, each with its description."""
+    by_table: dict[str, list[Column]] = {}
+    for column in columns:
+        by_table.setdefault(column.table_name, []).append(column)
+    return {
+        table: table_document(table, [c.column_name for c in cols],
+                              [c.description for c in cols])
+        for table, cols in by_table.items()
+    }
+
+
+def warehouse_schema(connection: str = CONNECTION
+                     ) -> tuple[dict[str, list[str]], list[dict]]:
+    """({table: [column, ...]}, [foreign key, ...]) for one connection."""
     tables: dict[str, list[str]] = {}
     foreign_keys: list[dict] = []
-    for table_name, column_name, references_to in rows:
-        tables.setdefault(table_name, []).append(column_name)
-        if references_to:
-            target = references_to.split(".")
+    for column in registry_columns(connection):
+        tables.setdefault(column.table_name, []).append(column.column_name)
+        if column.references_to:
+            target = column.references_to.split(".")
             foreign_keys.append({
-                "table": table_name, "column": column_name,
+                "table": column.table_name, "column": column.column_name,
                 "references_table": target[-2], "references_column": target[-1],
             })
-
-    _matches_the_warehouse(connection, database, tables)
     return tables, foreign_keys
 
 
 def _matches_the_warehouse(connection: str, database: str | None,
-                           tables: dict[str, list[str]]) -> None:
+                           columns: list[Column]) -> None:
     """Refuse a registry whose tables and columns differ from the warehouse's.
 
     Read as speakql_ro, the role every read in the product uses, from the
@@ -96,8 +132,7 @@ def _matches_the_warehouse(connection: str, database: str | None,
     finally:
         engine.dispose()
 
-    registry = {(table, column) for table, columns in tables.items()
-                for column in columns}
+    registry = {(c.table_name, c.column_name) for c in columns}
     if registry != live:
         missing = sorted(f"{t}.{c}" for t, c in live - registry)
         stale = sorted(f"{t}.{c}" for t, c in registry - live)
@@ -108,11 +143,10 @@ def _matches_the_warehouse(connection: str, database: str | None,
 
 
 if __name__ == "__main__":
+    columns = registry_columns()
+    documents = table_documents(columns)
+    for table, document in documents.items():
+        print(document)
     tables, foreign_keys = warehouse_schema()
-    for name, columns in tables.items():
-        print(f"{name}: {', '.join(columns)}")
-    for fk in foreign_keys:
-        print(f"  {fk['table']}.{fk['column']} -> "
-              f"{fk['references_table']}.{fk['references_column']}")
     print(f"{len(tables)} tables, {len(foreign_keys)} foreign keys; "
           "the registry matches the warehouse")

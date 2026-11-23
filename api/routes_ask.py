@@ -358,7 +358,11 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
 
         # -- 3. make a follow-up self-contained -----------------------------
         yield _stage(3)
-        question = resolve_context(turn.question, _recent_questions(session, turn)).question
+        # Periods get explicit dates here; "last quarter" counts from this
+        # warehouse's own CURRENT_DATE (core/dates.py).
+        question = resolve_context(
+            turn.question, _recent_questions(session, turn),
+            warehouse=lambda: state.engines.tenants.read(granted.connection)).question
         entry.resolved_question = question
 
         # -- 4. which tables ------------------------------------------------

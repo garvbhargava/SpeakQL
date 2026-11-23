@@ -53,9 +53,9 @@ data:  ## Spider, and the synthetic pairs (the stack must be bootstrapped)
 train-retriever:  ## Model A -- MiniLM schema retrieval (CPU)
 	$(PY) -m ml.retriever_train --epochs 1
 
-train-generator:  ## Model B -- CodeT5: Spider, then this warehouse (hours, CPU)
-	$(PY) -m ml.generator_train --stage 1 --epochs 1
-	$(PY) -m ml.generator_train --stage 2 --epochs 6
+train-generator:  ## Model B -- CodeT5: Spider (reused if trained), then Spider + this warehouse (hours, CPU)
+	@[ -f ml/checkpoints/generator-stage1/config.json ] || $(PY) -m ml.generator_train --stage 1 --epochs 1 --resume
+	$(PY) -m ml.generator_train --stage 2 --epochs 6 --with-spider --resume
 
 evaluate:  ## the recall table and the accuracy table
 	$(PY) -m ml.retriever_eval

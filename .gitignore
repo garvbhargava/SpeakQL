@@ -57,3 +57,8 @@ ml/.huggingface/
 
 # Stage markers: transient state for a restarted trainer, not a result.
 ml/results/*.done
+ml/results/*.attempts
+ml/results/*.FAILED
+
+# Earlier runs' markers and logs, kept beside the results rather than deleted.
+ml/results/archive*/

@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import random
 
-from core.schema_retriever import Column, Scored, SchemaContext, context_for
+from core.schema_retriever import (
+    MAX_SENT, MIN_SENT, Column, Scored, SchemaContext, complete_join_paths,
+    context_for,
+)
 from core.sql_generator import model_input
 
 MAX_TABLES = 6
@@ -78,3 +81,61 @@ def training_context(columns: list[Column], gold: list[str],
     """The compact serialisation CodeT5 is trained on."""
     chosen = choose_tables(columns, gold, rng, max_tables=max_tables)
     return context_object(columns, chosen).compact
+
+
+# Tokens kept free for "question: ... | schema: " when a schema is cut to fit
+# the model's input window.
+QUESTION_TOKENS = 40
+
+
+def api_schema_context(retriever, columns: list[Column], question: str) -> SchemaContext:
+    """Exactly what the API sends CodeT5 for a question: Model A's ranking
+    under its own rule (MIN_SENT to MAX_SENT tables), then the join paths,
+    both forms -- the calls api/routes_ask.py makes at step 4, in the same
+    order. A table retrieval missed is missing here too, and nothing is cut
+    to fit: the generator truncates at its window, as it does when serving."""
+    return context_for(complete_join_paths(retriever.search(question, columns), columns))
+
+
+def training_schema_context(retriever, columns: list[Column], question: str,
+                            gold: list[str], *, fits=None) -> SchemaContext:
+    """The schema a warehouse question is trained with: what the API sends
+    for it (api_schema_context), plus any gold table retrieval missed, so the
+    target never names a table the input does not show.
+
+    The neighbours are the API's own -- purchase_orders beside orders, because
+    that is what Model A ranks next to it -- rather than random tables, so the
+    model learns to tell apart the tables it will actually be shown together.
+    `columns` are the registry's (ml/warehouse.py registry_columns), so
+    nullability is marked exactly as serving marks it. A missed gold table
+    goes last; then, while the schema is past MAX_SENT or past the window
+    (`fits`), the lowest-ranked table that is not gold is dropped -- never a
+    gold one, and never below MIN_SENT.
+    """
+    scored = complete_join_paths(retriever.search(question, columns), columns)
+    sent = [s for s in scored if s.above_cutoff]
+
+    by_table: dict[str, list[Column]] = {}
+    for column in columns:
+        by_table.setdefault(column.qualified_table, []).append(column)
+    qualified = {table.split(".")[-1]: table for table in by_table}
+    needed = {qualified[name] for name in gold if name in qualified}
+    present = {s.table for s in sent}
+    for table in sorted(needed - present):
+        sent.append(Scored(table, 1.0, by_table[table]))
+
+    def drop_one() -> bool:
+        if len(sent) <= MIN_SENT:
+            return False
+        spare = next((s for s in reversed(sent) if s.table not in needed), None)
+        if spare is None:
+            return False
+        sent.remove(spare)
+        return True
+
+    while len(sent) > MAX_SENT and drop_one():
+        pass
+    context = context_for(sent)
+    while fits is not None and not fits(context.compact) and drop_one():
+        context = context_for(sent)
+    return context

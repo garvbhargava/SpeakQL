@@ -1,72 +1,149 @@
 {
+  "definitions": {
+    "recall@k": "\u00a712.2: share of all the tables the gold queries need that are in the top k",
+    "strict_recall@k": "share of questions with every needed table in the top k",
+    "measured_on": "Spider dev; the synthetic held-out test split (ml/data/synth/test.jsonl)"
+  },
   "spider-dev": {
     "lexical": {
-      "recall@1": 0.499,
-      "recall@3": 0.9333,
-      "recall@5": 0.9845,
-      "seconds": 0.5
+      "n": 1034,
+      "recall@1": 0.5789,
+      "strict_recall@1": 0.499,
+      "recall@3": 0.9546,
+      "strict_recall@3": 0.9333,
+      "recall@5": 0.9898,
+      "strict_recall@5": 0.9845,
+      "recall@10": 1.0,
+      "strict_recall@10": 1.0,
+      "seconds": 0.3
     },
     "minilm-off-the-shelf": {
-      "recall@1": 0.5397,
-      "recall@3": 0.9565,
-      "recall@5": 0.9942,
-      "seconds": 13.2
+      "n": 1034,
+      "recall@1": 0.6332,
+      "strict_recall@1": 0.5397,
+      "recall@3": 0.9687,
+      "strict_recall@3": 0.9565,
+      "recall@5": 0.9962,
+      "strict_recall@5": 0.9942,
+      "recall@10": 0.9994,
+      "strict_recall@10": 0.999,
+      "seconds": 15.7
     },
     "minilm-fine-tuned": {
-      "recall@1": 0.5358,
-      "recall@3": 0.9768,
-      "recall@5": 0.9961,
-      "seconds": 8.7
+      "n": 1034,
+      "recall@1": 0.6371,
+      "strict_recall@1": 0.5387,
+      "recall@3": 0.9847,
+      "strict_recall@3": 0.9768,
+      "recall@5": 0.9994,
+      "strict_recall@5": 0.999,
+      "recall@10": 1.0,
+      "strict_recall@10": 1.0,
+      "seconds": 9.7
     },
     "lexical + join paths": {
-      "recall@1": 0.499,
-      "recall@3": 0.9565,
-      "recall@5": 0.9913
+      "n": 1034,
+      "recall@1": 0.5789,
+      "strict_recall@1": 0.499,
+      "recall@3": 0.9712,
+      "strict_recall@3": 0.9565,
+      "recall@5": 0.9942,
+      "strict_recall@5": 0.9913,
+      "recall@10": 1.0,
+      "strict_recall@10": 1.0
     },
     "minilm-off-the-shelf + join paths": {
-      "recall@1": 0.5397,
-      "recall@3": 0.972,
-      "recall@5": 0.9942
+      "n": 1034,
+      "recall@1": 0.6332,
+      "strict_recall@1": 0.5397,
+      "recall@3": 0.9808,
+      "strict_recall@3": 0.972,
+      "recall@5": 0.9962,
+      "strict_recall@5": 0.9942,
+      "recall@10": 0.9994,
+      "strict_recall@10": 0.999
     },
     "minilm-fine-tuned + join paths": {
-      "recall@1": 0.5358,
-      "recall@3": 0.9807,
-      "recall@5": 0.9961
+      "n": 1034,
+      "recall@1": 0.6371,
+      "strict_recall@1": 0.5387,
+      "recall@3": 0.9879,
+      "strict_recall@3": 0.9816,
+      "recall@5": 0.9994,
+      "strict_recall@5": 0.999,
+      "recall@10": 1.0,
+      "strict_recall@10": 1.0
     }
   },
   "warehouse-test": {
     "lexical": {
-      "recall@1": 0.1605,
-      "recall@3": 0.4247,
-      "recall@5": 0.9298,
-      "seconds": 0.2
+      "n": 271,
+      "recall@1": 0.4214,
+      "strict_recall@1": 0.3542,
+      "recall@3": 0.6512,
+      "strict_recall@3": 0.5461,
+      "recall@5": 0.6956,
+      "strict_recall@5": 0.5867,
+      "recall@10": 0.8851,
+      "strict_recall@10": 0.7897,
+      "seconds": 0.3
     },
     "minilm-off-the-shelf": {
-      "recall@1": 0.204,
-      "recall@3": 0.3846,
-      "recall@5": 0.8027,
-      "seconds": 4.8
+      "n": 271,
+      "recall@1": 0.3911,
+      "strict_recall@1": 0.3247,
+      "recall@3": 0.5706,
+      "strict_recall@3": 0.5609,
+      "recall@5": 0.6472,
+      "strict_recall@5": 0.6384,
+      "recall@10": 0.8004,
+      "strict_recall@10": 0.7786,
+      "seconds": 12.6
     },
     "minilm-fine-tuned": {
-      "recall@1": 0.1906,
-      "recall@3": 0.9967,
-      "recall@5": 1.0,
-      "seconds": 1.8
+      "n": 271,
+      "recall@1": 0.5363,
+      "strict_recall@1": 0.4207,
+      "recall@3": 0.9355,
+      "strict_recall@3": 0.9114,
+      "recall@5": 0.9718,
+      "strict_recall@5": 0.9631,
+      "recall@10": 0.9859,
+      "strict_recall@10": 0.9742,
+      "seconds": 1.6
     },
     "lexical + join paths": {
-      "recall@1": 0.1605,
-      "recall@3": 0.4716,
-      "recall@5": 0.9298
+      "n": 271,
+      "recall@1": 0.4214,
+      "strict_recall@1": 0.3542,
+      "recall@3": 0.7923,
+      "strict_recall@3": 0.6937,
+      "recall@5": 0.8488,
+      "strict_recall@5": 0.7638,
+      "recall@10": 0.9516,
+      "strict_recall@10": 0.9114
     },
     "minilm-off-the-shelf + join paths": {
-      "recall@1": 0.204,
-      "recall@3": 0.5351,
-      "recall@5": 0.9197
+      "n": 271,
+      "recall@1": 0.3911,
+      "strict_recall@1": 0.3247,
+      "recall@3": 0.6714,
+      "strict_recall@3": 0.6531,
+      "recall@5": 0.7802,
+      "strict_recall@5": 0.7749,
+      "recall@10": 0.8649,
+      "strict_recall@10": 0.8561
     },
     "minilm-fine-tuned + join paths": {
-      "recall@1": 0.1906,
-      "recall@3": 0.9967,
-      "recall@5": 1.0
+      "n": 271,
+      "recall@1": 0.5363,
+      "strict_recall@1": 0.4207,
+      "recall@3": 0.9456,
+      "strict_recall@3": 0.9225,
+      "recall@5": 0.9778,
+      "strict_recall@5": 0.9705,
+      "recall@10": 0.9859,
+      "strict_recall@10": 0.9742
     }
   }
 }
