@@ -76,19 +76,20 @@ describe('Sign-in (§3.4, §10.1)', () => {
 })
 
 describe('Ask (A5, change list B)', () => {
-  it('shows the eight probes, labelled and worded as in change list B (test 31)', async () => {
+  it('shows the eight probes, labelled and worded as in change list B and D9 (test 31)', async () => {
     signedIn()
     const probes = await screen.findAllByTestId('probe')
     expect(probes).toHaveLength(8)
     expect(probes.map((p) => p.textContent)).toEqual(PROBES.map((p) => p.label + p.question))
+    // Change list B, with probes 1, 4 and 7 relabelled by D9.
     expect(PROBES.map((p) => p.label)).toEqual([
-      'Confident — answered locally',
+      'Escalated — the local query failed',
       'Data is incomplete — fill it from the answer',
       'Ambiguous — asks back once',
-      'Destructive — blocked by the validator',
+      'Destructive — refused before generation',
       'Blocked before any SQL exists',
       'The data cannot answer it',
-      'Low confidence — escalated to Gemma',
+      'Derived measure — answered locally',
       'Another company — nothing comes back',
     ])
     expect(PROBES.map((p) => p.question)).toEqual([

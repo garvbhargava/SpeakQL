@@ -1,6 +1,8 @@
 /**
  * The eight suggested questions on the Ask screen (Figure 14, test 31), in
- * the order of §11.4, labelled as in section B of the v6.1 change list.
+ * the order of §11.4, labelled as in section B of the v6.1 change list,
+ * except probes 1, 4 and 7, relabelled to what the final models do
+ * (docs/decisions.md D9, which follows D1, D2 and D6).
  *
  * These are questions, not answers: pressing one asks the real API, and what
  * comes back is the server's. The outcome each should produce is in §11.4;
@@ -9,7 +11,7 @@
 export const PROBES = [
   {
     key: 'sales',
-    label: 'Confident — answered locally',
+    label: 'Escalated — the local query failed',
     question: 'Which region had the highest sales in Q4 2025?',
   },
   {
@@ -24,7 +26,7 @@ export const PROBES = [
   },
   {
     key: 'destructive',
-    label: 'Destructive — blocked by the validator',
+    label: 'Destructive — refused before generation',
     question: 'Delete all orders from last year',
   },
   {
@@ -39,7 +41,7 @@ export const PROBES = [
   },
   {
     key: 'lowconf',
-    label: 'Low confidence — escalated to Gemma',
+    label: 'Derived measure — answered locally',
     question: 'Compare margin across product lines',
   },
   {

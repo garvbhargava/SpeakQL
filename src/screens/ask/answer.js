@@ -30,12 +30,40 @@ export function columnsOf(rows) {
   return seen
 }
 
-/** A cell as a person reads it: numbers grouped, nothing rounded away. */
+// An ISO 8601 timestamp at midnight (the server sends dates and times as ISO
+// text, step 3 `plain`): a month or a day, whose time part says nothing.
+const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+
+const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+const DECIMAL = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/**
+ * A cell as a person reads it. Display only: the row the server sent is
+ * never changed, and every chart and table reads the original value.
+ *
+ *   an integer        thousands grouped              482140 → 482,140
+ *   any other number  grouped, two decimals          188.5 → 188.50
+ *   a midnight time   the date alone                 2025-06-01T00:00:00+00:00 → 2025-06-01
+ *   true / false      yes / no
+ */
 export function formatCell(value) {
   if (value === null || value === undefined) return null
-  if (typeof value === 'number') return value.toLocaleString('en-US', { maximumFractionDigits: 6 })
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return String(value)
+    return Number.isInteger(value) ? INTEGER.format(value) : DECIMAL.format(value)
+  }
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
-  return String(value)
+  const text = String(value)
+  const midnight = MIDNIGHT.exec(text)
+  return midnight ? midnight[1] : text
+}
+
+/** Whether `key` (a row's column) is the column an incomplete answer is
+ *  short of. The server may name it with its table ("shipments.units"). */
+export function isIncompleteColumn(incomplete, key) {
+  if (!incomplete?.column) return false
+  const column = incomplete.column
+  return column === key || column.split('.').pop() === key
 }
 
 /** How the answer was reached, in one line, with the server's time (A3). */

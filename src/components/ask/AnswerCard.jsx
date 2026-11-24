@@ -4,7 +4,7 @@ import SealBand, { READOUT_NOTE } from '../SealBand.jsx'
 import Chip from '../Chip.jsx'
 import Strip from '../Strip.jsx'
 import Chart from './Chart.jsx'
-import { columnsOf, explanationOf, formatCell, outcomeOf } from '../../screens/ask/answer.js'
+import { columnsOf, explanationOf, formatCell, isIncompleteColumn, outcomeOf } from '../../screens/ask/answer.js'
 
 /**
  * The answer card: the six outcomes of §4.4, each from the one terminal
@@ -107,7 +107,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
 
         {workbench && <Chart chart={answer.chart} rows={rows} />}
 
-        <Rows rows={rows} truncated={answer.truncated} />
+        <Rows rows={rows} truncated={answer.truncated} incomplete={incomplete} />
 
         {explanation && (
           <p className="text-body leading-prose mt-0 mb-16 max-w-measure" data-testid="explanation">
@@ -121,7 +121,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
   )
 }
 
-function Rows({ rows, truncated }) {
+function Rows({ rows, truncated, incomplete }) {
   const columns = columnsOf(rows)
   // A column of numbers is right-aligned, heading and cells alike (mockup).
   const numeric = (c) => rows.some((r) => typeof r[c] === 'number')
@@ -164,12 +164,21 @@ function Rows({ rows, truncated }) {
                         key={c}
                         className={`px-12 py-7 border-b border-rule whitespace-nowrap ${numeric ? 'font-mono text-right tabular-nums' : ''}`}
                       >
-                        {value ?? (
-                          <span
-                            className="inline-block min-w-44 h-16 border-b-2 border-dashed border-caution align-middle"
-                            aria-label="no value"
-                          />
-                        )}
+                        {value ??
+                          // A gap (§7.1) is a missing value in the column the
+                          // answer is short of; any other empty cell is just
+                          // empty, and must not look like something to fill.
+                          (isIncompleteColumn(incomplete, c) ? (
+                            <span
+                              className="inline-block min-w-44 h-16 border-b-2 border-dashed border-caution align-middle"
+                              aria-label="no value"
+                              data-testid="gap"
+                            />
+                          ) : (
+                            <span className="text-ink3" aria-label="no value" data-testid="empty">
+                              —
+                            </span>
+                          ))}
                       </td>
                     )
                   })}

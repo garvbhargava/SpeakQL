@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnswerCard from './AnswerCard.jsx'
+import Chart from './Chart.jsx'
 import { STREAMS } from '../../api/mock.js'
 import { explanationOf, outcomeOf } from '../../screens/ask/answer.js'
 import { findSql } from '../../test/noSql.js'
@@ -179,6 +180,77 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
       expect(screen.getByTestId('headline').textContent).toBe('12')
       unmount()
     }
+  })
+})
+
+describe('display of real answers (step f)', () => {
+  const answerWith = (rows, extra = {}) => ({
+    terminal: {
+      type: 'answer',
+      payload: {
+        headline: rows.length === 1 ? 'no value' : `${rows.length} rows`,
+        rows,
+        truncated: false,
+        explanation: '',
+        seal: {
+          route: 'local', confidence: 0.99, escalated: false, latency_ms: 2100,
+          row_count: rows.length, used_pending: false, truncated: false,
+        },
+        ...extra,
+      },
+    },
+    done: { message_id: 30, latency_ms: 2100, thread_id: 5 },
+  })
+
+  it('shows an empty total as a muted dash, not a gap to fill', () => {
+    const { terminal, done } = answerWith([{ total_amount: null }])
+    render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
+    expect(screen.queryByTestId('gap')).toBeNull()
+    expect(screen.getByTestId('empty').textContent).toBe('—')
+  })
+
+  it('marks a gap only in the column an incomplete answer is short of', () => {
+    const { terminal, done } = answerWith(
+      [
+        { shipment_id: 84117, carrier: null, units: null },
+        { shipment_id: 84119, carrier: 'Redline', units: 241 },
+      ],
+      { incomplete: { excluded_rows: 1, column: 'shipments.units' } },
+    )
+    render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
+    expect(screen.getAllByTestId('gap')).toHaveLength(1) // units, row 84117
+    expect(screen.getAllByTestId('empty')).toHaveLength(1) // carrier, row 84117
+  })
+
+  it('shows numbers and dates for reading, from the data as sent', () => {
+    const { terminal, done } = answerWith([
+      { month: '2025-06-01T00:00:00+00:00', total_amount: 691965.72, orders: 1083 },
+      { month: '2025-04-01T00:00:00+00:00', total_amount: 188.5, orders: 12 },
+    ])
+    render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
+    const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells).toEqual(['2025-06-01', '691,965.72', '1,083', '2025-04-01', '188.50', '12'])
+    expect(terminal.payload.rows[1].total_amount).toBe(188.5) // the data is unchanged
+  })
+
+  it('draws a line only with two points or more', () => {
+    const chart = { chart: 'line', label_column: 'month', value_column: 'total_amount', reason: 'a date and a number' }
+    const { unmount } = render(<Chart chart={chart} rows={[{ month: '2025-06-01T00:00:00+00:00', total_amount: 691965.72 }]} />)
+    expect(screen.queryByTestId('chart')).toBeNull()
+    unmount()
+    render(
+      <Chart
+        chart={chart}
+        rows={[
+          { month: '2025-05-01T00:00:00+00:00', total_amount: 600000.5 },
+          { month: '2025-06-01T00:00:00+00:00', total_amount: 691965.72 },
+        ]}
+      />,
+    )
+    const svg = screen.getByTestId('chart')
+    expect(svg.dataset.chart).toBe('line')
+    expect(svg.textContent).toContain('2025-05-01') // the axis reads the date alone
+    expect(svg.textContent).toContain('691,965.72')
   })
 })
 

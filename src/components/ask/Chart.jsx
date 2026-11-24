@@ -45,7 +45,9 @@ export default function Chart({ chart, rows }) {
   if (!points.every((p) => typeof p.value === 'number' && Number.isFinite(p.value))) return null
 
   if (chart.chart === 'bar') return <Bars points={points} label={label} value={value} />
-  if (chart.chart === 'line') return <Line points={points} label={label} value={value} />
+  // A line needs two points; one point is a single value, which the
+  // headline and the table already show.
+  if (chart.chart === 'line' && points.length >= 2) return <Line points={points} label={label} value={value} />
   return null
 }
 
