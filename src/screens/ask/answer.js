@@ -37,20 +37,27 @@ const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{
 const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const DECIMAL = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+// A column holding a year: `year`, or any name ending `_year` (fiscal_year).
+const YEAR_COLUMN = /^(?:year|.+_year)$/i
+
 /**
  * A cell as a person reads it. Display only: the row the server sent is
  * never changed, and every chart and table reads the original value.
  *
  *   an integer        thousands grouped              482140 → 482,140
+ *   ... in a year column, as written                 2025 → 2025
  *   any other number  grouped, two decimals          188.5 → 188.50
  *   a midnight time   the date alone                 2025-06-01T00:00:00+00:00 → 2025-06-01
  *   true / false      yes / no
+ *
+ * `column` is the name of the column the value came from, when known.
  */
-export function formatCell(value) {
+export function formatCell(value, column = null) {
   if (value === null || value === undefined) return null
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
-    return Number.isInteger(value) ? INTEGER.format(value) : DECIMAL.format(value)
+    if (!Number.isInteger(value)) return DECIMAL.format(value)
+    return column && YEAR_COLUMN.test(column) ? String(value) : INTEGER.format(value)
   }
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
   const text = String(value)

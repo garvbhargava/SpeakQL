@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnswerCard from './AnswerCard.jsx'
 import Chart from './Chart.jsx'
@@ -231,6 +231,21 @@ describe('display of real answers (step f)', () => {
     const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
     expect(cells).toEqual(['2025-06-01', '691,965.72', '1,083', '2025-04-01', '188.50', '12'])
     expect(terminal.payload.rows[1].total_amount).toBe(188.5) // the data is unchanged
+  })
+
+  it('leaves a year column ungrouped in the table and on the chart', () => {
+    const rows = [
+      { year: 2025, quarter: 4, target_amount: 482140 },
+      { year: 2026, quarter: 1, target_amount: 355200 },
+    ]
+    const { terminal, done } = answerWith(rows)
+    render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
+    const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells).toEqual(['2025', '4', '482,140', '2026', '1', '355,200'])
+    cleanup()
+    render(<Chart chart={{ chart: 'bar', label_column: 'year', value_column: 'target_amount', reason: '' }} rows={rows} />)
+    expect(screen.getByTestId('chart').textContent).toContain('2025')
+    expect(screen.getByTestId('chart').textContent).not.toContain('2,025')
   })
 
   it('draws a line only with two points or more', () => {

@@ -157,7 +157,7 @@ function Rows({ rows, truncated, incomplete }) {
               {rows.map((row, i) => (
                 <tr key={i} className="[&:last-child>td]:border-b-0">
                   {columns.map((c) => {
-                    const value = formatCell(row[c])
+                    const value = formatCell(row[c], c)
                     const numeric = typeof row[c] === 'number'
                     return (
                       <td

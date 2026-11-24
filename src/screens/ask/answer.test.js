@@ -10,6 +10,20 @@ describe('formatCell: display only', () => {
     expect(formatCell(-355200)).toBe('-355,200')
   })
 
+  it('writes a year as a year: no grouping in a year column', () => {
+    expect(formatCell(2025, 'year')).toBe('2025')
+    expect(formatCell(2025, 'Year')).toBe('2025')
+    expect(formatCell(2025, 'fiscal_year')).toBe('2025')
+    expect(formatCell(2025, 'order_year')).toBe('2025')
+    // Every other integer column is grouped, ids included (as in the mockup).
+    expect(formatCell(2025, 'orders')).toBe('2,025')
+    expect(formatCell(84120, 'shipment_id')).toBe('84,120')
+    expect(formatCell(2025, 'yearly_total')).toBe('2,025')
+    expect(formatCell(2025)).toBe('2,025')
+    // A non-integer in a year column is still a number with two decimals.
+    expect(formatCell(2025.5, 'year')).toBe('2,025.50')
+  })
+
   it('shows any other number with two decimals, grouped', () => {
     expect(formatCell(188.5)).toBe('188.50')
     expect(formatCell(691965.72)).toBe('691,965.72')

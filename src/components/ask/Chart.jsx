@@ -53,8 +53,8 @@ export default function Chart({ chart, rows }) {
 
 function Bars({ points, label, value }) {
   const [ref, width] = useWidth()
-  const labels = points.map((p) => truncate(formatCell(p.label) ?? '—', 24))
-  const values = points.map((p) => formatCell(p.value))
+  const labels = points.map((p) => truncate(formatCell(p.label, label) ?? '—', 24))
+  const values = points.map((p) => formatCell(p.value, value))
   const labelW = Math.max(LABEL_MIN, Math.max(...labels.map((t) => t.length)) * CHAR_W)
   const valueW = Math.max(...values.map((t) => t.length)) * CHAR_W + 9
   const track = Math.max(40, width - labelW - GAP - valueW)
@@ -124,21 +124,21 @@ function Line({ points, label, value }) {
         <line x1={pad.left} x2={WIDTH - pad.right} y1={y(lo)} y2={y(lo)} className="stroke-rule" />
         <line x1={pad.left} x2={WIDTH - pad.right} y1={y(hi)} y2={y(hi)} className="stroke-rule" />
         <text x={pad.left - 8} y={y(hi)} dy="0.35em" textAnchor="end" className="fill-ink3 font-mono text-meta">
-          {formatCell(hi)}
+          {formatCell(hi, value)}
         </text>
         <text x={pad.left - 8} y={y(lo)} dy="0.35em" textAnchor="end" className="fill-ink3 font-mono text-meta">
-          {formatCell(lo)}
+          {formatCell(lo, value)}
         </text>
         <path d={path} fill="none" strokeWidth={2} strokeLinejoin="round" className="stroke-s1" />
         {points.map((p, i) => (
           <circle key={i} cx={x(i)} cy={y(p.value)} r={2.5} className="fill-s1" />
         ))}
         <text x={x(0)} y={height - 6} className="fill-ink3 font-mono text-meta">
-          {formatCell(points[0].label)}
+          {formatCell(points[0].label, label)}
         </text>
         {last > 0 && (
           <text x={x(last)} y={height - 6} textAnchor="end" className="fill-ink3 font-mono text-meta">
-            {formatCell(points[last].label)}
+            {formatCell(points[last].label, label)}
           </text>
         )}
       </svg>
