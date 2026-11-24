@@ -1,115 +1,324 @@
 /**
  * The API contract, in the form the interface can check.
  *
- * Backend Plan §12 — and, in the repository, `backend/api/schemas.py`, which
- * is the single definition of every request and response shape. This file is
- * that definition restated as data, so it can be executed.
+ * Backend Specification v6.1 §10, as the step 3 backend implements it
+ * (backend `api/schemas.py` and `app/errors.py`, branch v61/3-api, which is
+ * the single definition of every request, response and stream event). This
+ * file restates those shapes as data, so they can be executed:
+ * `contract.test.js` checks every route of `live.js` against ROUTES below,
+ * and every mock response and stream event against these shapes, so a mock
+ * that drifts from the API fails a test.
  *
- * It exists for one reason, stated in Frontend Specification §24: the mock
- * and the API response must share one shape. When they drift, the interface
- * gets rewritten, which is the most expensive thing that can go wrong between
- * now and the review. Previously that was defended by a sentence of warning.
- * Now `contract.test.js` runs every mock response through `check()` below and
- * fails if a field is missing, extra, or the wrong type.
+ * **No shape here has a field the generated SQL could occupy** (v6.1 A1,
+ * §10.6). Not in an answer, not in a blocked event, not in an error.
+ *
+ * Where step 3's code and docs/step3-gap-analysis.md disagree, the code
+ * wins. Each such case is marked "STEP 3:" beside the field.
  *
  * The vocabulary is deliberately small:
  *   'str' 'int' 'num' 'bool' 'any'        a scalar
  *   ['one', 'a', 'b']                     a literal union
  *   ['arr', <shape>]                      an array of
  *   ['opt', <shape>]                      may be null or absent
- *   { field: <shape> }                    an object, exact — no extra keys
+ *   ['nullable', <shape>]                 always present, may be null
+ *   ['map', <shape>]                      an object whose values all match
+ *   { field: <shape> }                    an object, exact: no extra keys
  */
 
-// ------------------------------------------------------------------ auth --
+const DbRole = ['one', 'analyst', 'viewer']
+const Persona = ['one', 'workbench', 'readout']
+const Scalar = 'any' // a cell: number, string (dates are ISO text), bool or null
 
-export const Session = {
-  access_token: 'str',
-  refresh_token: 'str',
-  token_type: ['one', 'bearer'],
-  expires_in: 'int',
+// ================================================================ errors ====
+
+/** Every 4xx and 5xx (§10.7). STEP 3: `layer` and `live_value` are added to
+ *  §10.7's envelope (agreed in step 3, recorded for step 9). `live_value` is
+ *  present only on a 409, and may itself be null. */
+export const ErrorOut = {
+  error: {
+    code: 'str',
+    message: 'str',
+    rule: ['opt', 'str'],
+    layer: ['opt', 'int'],
+    retry_after: ['opt', 'int'],
+    live_value: ['opt', 'any'],
+  },
 }
 
-export const OrganisationOut = {
-  id: 'int',
-  name: 'str',
-  kind: ['one', 'company', 'personal'],
-  domain: ['opt', 'str'],
-  people_count: 'int',
-  database_count: 'int',
-}
-
-export const Me = {
-  person_id: 'int',
-  email: 'str',
-  product_role: ['one', 'owner', 'member'],
-  state: ['one', 'pending', 'active', 'suspended'],
-  organisation: OrganisationOut,
-}
-
-export const SignupStarted = {
-  path: [
-    'one',
-    'sign_in',
-    'invitation',
-    'join_existing',
-    'create_company',
-    'personal_workspace',
-    'invite_required',
-    'refused',
-  ],
-  reason: 'str',
-  organisation_name: ['opt', 'str'],
-  domain: ['opt', 'str'],
-  resend_after_seconds: 'int',
-}
-
-// ---------------------------------------------------------- organisation --
-
-export const GrantOut = {
-  connection_id: 'int',
-  connection_name: 'str',
-  db_role: ['one', 'analyst', 'viewer'],
-}
+// ======================================================= shared objects ====
 
 export const PersonOut = {
   id: 'int',
   email: 'str',
   product_role: ['one', 'owner', 'member'],
   state: 'str',
+}
+
+export const OrganisationOut = {
+  id: 'int',
+  name: 'str',
+  kind: ['one', 'company', 'personal'],
+  domain: ['nullable', 'str'],
+}
+
+/** STEP 3: `id` is null for an owner's implicit analyst access, which is not
+ *  a stored grant. */
+export const GrantOut = {
+  id: ['nullable', 'int'],
+  person_id: 'int',
+  connection_id: 'int',
+  connection_name: 'str',
+  db_role: DbRole,
+}
+
+export const GrantIn = { connection_id: 'int', db_role: DbRole }
+
+// ========================================================= 10.1 auth ====
+
+export const SignupIn = { email: 'str', invite_token: ['opt', 'str'] }
+
+/** STEP 3 (gap analysis Q11): first_user = a company domain nobody has
+ *  registered; personal = the free-mail workspace path; organisation = the
+ *  name of the one being joined. */
+export const SignupOut = {
+  first_user: 'bool',
+  personal: ['opt', 'bool'],
+  domain: ['opt', 'str'],
+  organisation: ['opt', 'str'],
+  grants: ['opt', ['arr', GrantIn]],
+}
+
+/** STEP 3: role_choice is "setting_up" or "joining", and only consulted when
+ *  signup said first_user. */
+export const VerifyIn = {
+  email: 'str',
+  code: 'str',
+  role_choice: ['opt', ['one', 'setting_up', 'joining']],
+}
+
+export const SessionOut = {
+  access_token: 'str',
+  refresh_token: 'str',
+  person: PersonOut,
+  organisation: OrganisationOut,
+}
+
+export const LoginIn = { email: 'str' }
+
+/** `sent` is true for any well-formed address, so accounts cannot be
+ *  discovered. `ttl_seconds` and `resend_after` are seconds. */
+export const LoginStarted = { sent: 'bool', ttl_seconds: 'int', resend_after: 'int' }
+
+export const LoginVerifyIn = { email: 'str', code: 'str' }
+
+export const RefreshIn = { refresh_token: 'str' }
+
+/** v6.1: only a new access token; the refresh token is kept. */
+export const RefreshOut = { access_token: 'str' }
+
+/** STEP 3 (Q10): persona is "workbench" when the person is an owner or holds
+ *  any analyst grant, otherwise "readout". */
+export const MeOut = {
+  person: PersonOut,
+  organisation: OrganisationOut,
+  grants: ['arr', GrantOut],
+  persona: Persona,
+}
+
+// ================================================= 10.2 organisation ====
+
+export const OrgSummary = {
+  organisation: OrganisationOut,
+  database_count: 'int',
+  people_count: 'int',
+  open_merges: 'int',
+}
+
+export const PersonRow = {
+  person: PersonOut,
+  product_role: ['one', 'owner', 'member'],
+  state: 'str',
   grants: ['arr', GrantOut],
 }
 
-// ------------------------------------------------------------- databases --
+export const InvitationIn = { email: 'str', grants: ['arr', GrantIn] }
 
-/** Note what is absent: credentials. Not masked — absent. */
-export const ConnectionOut = {
-  id: 'int',
-  name: 'str',
-  kind: ['one', 'internal', 'external', 'uploaded'],
-  database_name: 'str',
-  host: ['opt', 'str'],
-  table_count: 'int',
-  row_estimate: ['opt', 'int'],
-  created_at: 'str',
+/** Never the token: that goes to the invitee's inbox and nowhere else. */
+export const InvitationOut = {
+  invitation: { id: 'int', email: 'str', grants: ['arr', GrantIn] },
+  expires_at: 'str',
 }
 
-/** The four checks, reported one at a time. "Connection failed" is the least
- *  useful message a form can give. */
+export const ApproveOut = { person: PersonOut }
+
+export const GrantCreate = { person_id: 'int', connection_id: 'int', db_role: DbRole }
+
+export const GrantWrapped = { grant: GrantOut }
+
+/** people × connections; grid[i][j] is the db_role person i holds on
+ *  connection j, or null. */
+export const AccessOut = {
+  people: ['arr', PersonOut],
+  connections: ['arr', { id: 'int', name: 'str' }],
+  grid: ['arr', ['arr', ['nullable', DbRole]]],
+}
+
+export const ReadOnlyIn = { connection_id: 'int', table: 'str', read_only: 'bool' }
+
+export const ReadOnlyOut = { table: 'str', editable: 'bool' }
+
+// ===================================== 10.3 databases, uploads, schema ====
+
+/** Note what is absent: credentials. Not masked: absent. */
+export const ConnectionItem = {
+  id: 'int',
+  name: 'str',
+  origin: ['one', 'hosted', 'external', 'upload'],
+  table_count: 'int',
+  row_count: ['nullable', 'int'],
+  db_role: DbRole,
+  editable: 'bool',
+}
+
+export const RegisterConnection = {
+  name: 'str',
+  host: 'str',
+  port: 'int',
+  database: 'str',
+  user: 'str',
+  password: 'str',
+}
+
+/** The four checks of §8.3, reported one at a time. */
 export const ConnectionCheck = {
   check: ['one', 'host', 'tls', 'query', 'privileges'],
   passed: 'bool',
   detail: 'str',
 }
 
-export const ConnectionResult = {
-  accepted: 'bool',
+/** `connection` is null when a check failed; `checks` says which. */
+export const RegisterResult = {
+  connection: ['nullable', ConnectionItem],
   checks: ['arr', ConnectionCheck],
-  connection: ['opt', ConnectionOut],
-  refused_because: ['opt', 'str'],
 }
 
-// ---------------------------------------------------------------- asking --
+export const PreviewOut = {
+  columns: ['arr', 'str'],
+  inferred_types: ['arr', 'str'],
+  suggested_name: 'str',
+  warnings: ['arr', 'str'],
+}
 
+export const DatasetOut = {
+  dataset: { id: 'int', file_name: 'str', connection_id: 'int', table: 'str' },
+  created_object: 'str',
+  rows_loaded: 'int',
+  type_report: [
+    'arr',
+    { column: 'str', original: 'str', data_type: 'str', renamed: 'bool', fell_back_to_text: 'bool' },
+  ],
+  reindexed: 'bool',
+}
+
+export const SchemaOut = {
+  tables: [
+    'arr',
+    {
+      name: 'str',
+      columns: ['arr', { name: 'str', data_type: 'str', description: ['nullable', 'str'], is_public: 'bool' }],
+      is_public: 'bool',
+      editable: 'bool',
+    },
+  ],
+}
+
+// ============================================================ 10.4 ask ====
+
+/** Organisation and connection come from the session; `connection_id` only
+ *  picks one of the caller's own, and is checked (§4.3). */
+export const AskIn = {
+  question: 'str',
+  connection_id: 'int',
+  thread_id: ['opt', 'int'],
+  persona: Persona,
+}
+
+/** STEP 3: option ids are strings ("1", "2", ...). */
+export const ClarifyIn = { clarification_id: 'int', option_id: 'str' }
+
+export const FeedbackIn = { rating: ['one', 'up', 'down'], comment: ['opt', 'str'] }
+
+export const ThreadOut = { id: 'int', title: 'str', updated_at: 'str' }
+
+/** One turn as typed, as understood, and the terminal event that was shown;
+ *  never the SQL, which is not stored with a message at all. */
+export const ThreadDetail = {
+  thread: ThreadOut,
+  messages: [
+    'arr',
+    {
+      id: 'int',
+      question: 'str',
+      resolved_question: ['nullable', 'str'],
+      answer: ['nullable', ['map', 'any']],
+      created_at: 'str',
+    },
+  ],
+}
+
+// -------------------------------------------------- the stream (§10.6) ----
+// One `stage` per pipeline step reached, then exactly one terminal event
+// (answer, clarification, blocked, refusal or error), then `done`.
+
+/** STEP 3: `step` is the §4.1 number; `name` is one of STAGE_NAMES. */
+export const StageEvent = { step: 'int', name: 'str' }
+
+/** STEP 3: the names the server sends, so the ladder and query_log agree. */
+export const STAGE_NAMES = [
+  'Checking what you can see',
+  'Opening the answer',
+  'Reading your last question',
+  'Finding the right tables',
+  'Checking it is not ambiguous',
+  'Writing the query',
+  'Checking it is safe to run',
+  'Choosing a model',
+  'Running it',
+  'Drawing the chart',
+  'Explaining it',
+  'Recording it',
+]
+
+/** STEP 3 (Q9): options are {id, label, definition}. */
+export const ClarificationEvent = {
+  clarification_id: 'int',
+  options: ['arr', { id: 'str', label: 'str', definition: 'str' }],
+}
+
+/** statement_kind names what was refused (DELETE, say), never the statement
+ *  itself, and is absent when layer 1 fired: nothing was generated. */
+export const BlockedEvent = { rule: 'str', layer: 'int', statement_kind: ['opt', 'str'] }
+
+export const RefusalEvent = { reason: 'str', would_need: 'str' }
+
+/** confidence is null on a fallback answer (§5.3) and is always present.
+ *  escalated: CodeT5 ran and the question went to Gemma (§5.2). */
+export const Seal = {
+  route: ['one', 'local', 'fallback'],
+  confidence: ['nullable', 'num'],
+  escalated: 'bool',
+  latency_ms: 'int',
+  row_count: 'int',
+  used_pending: 'bool',
+  truncated: 'bool',
+}
+
+/** STEP 3 (Q6): {excluded_rows, column} only, as §10.6 says. The cells to
+ *  fill (table, key, value) are not carried; filling gaps is step 4b. */
+export const Incomplete = { excluded_rows: 'int', column: 'str' }
+
+/** STEP 3 (Q5): the chart types the code has today (§4.2's donut, scatter
+ *  and diverging bars are not built). */
 export const ChartOut = {
   chart: ['one', 'number', 'bar', 'line', 'table'],
   label_column: ['opt', 'str'],
@@ -117,132 +326,143 @@ export const ChartOut = {
   reason: 'str',
 }
 
-/** One of five. The five are different shapes on purpose, so the interface
- *  cannot render a refusal as though it were an answer. */
-export const AnswerOut = {
-  mode: ['one', 'answer'],
-  message_id: 'int',
-  columns: ['arr', 'str'],
-  rows: ['arr', ['arr', 'any']],
-  row_count: 'int',
+/**
+ * STEP 3 (Q5): `rows` are objects keyed by column name (a repeated name is
+ * numbered: name, name_2). `headline` is the single value when the result is
+ * one value, otherwise "N rows" (the gap analysis recommended the chart's
+ * top label and value; the code does not). `chart` is sent in both personas
+ * (the gap analysis recommended omitting it in Readout; the code sends it,
+ * and Readout hides it on screen). `explanation` may be withheld (§4.1 step
+ * 11's failure path): the backend sends it as "" (Garv, step 4a). The
+ * interface treats "", null and absent alike and renders nothing for them.
+ */
+export const AnswerEvent = {
+  headline: 'str',
+  rows: ['arr', ['map', Scalar]],
   truncated: 'bool',
-  chart: ChartOut,
-  explanation: 'str',
-  source_columns: ['arr', 'str'],
-  sql: ['opt', 'str'], // present only for an analyst. Removed server-side.
-  route: 'str',
-  generator: 'str',
-  confidence: ['opt', 'num'],
-  latency_ms: 'int',
-  notes: ['arr', 'str'],
-  includes_pending_edit: 'bool',
+  incomplete: ['opt', Incomplete],
+  chart: ['opt', ChartOut],
+  explanation: ['opt', 'str'],
+  seal: Seal,
 }
 
-export const ClarifyOut = {
-  mode: ['one', 'clarify'],
-  message_id: 'int',
-  term: 'str',
+export const ErrorEvent = { code: 'str', message: 'str', retryable: 'bool' }
+
+/** STEP 3 (Q7): `thread_id` is added to §10.6's `done`, so a follow-up can
+ *  name its thread (recorded for step 9). */
+export const DoneEvent = { message_id: 'int', latency_ms: 'int', thread_id: 'int' }
+
+export const STREAM_EVENTS = {
+  stage: StageEvent,
+  clarification: ClarificationEvent,
+  blocked: BlockedEvent,
+  refusal: RefusalEvent,
+  answer: AnswerEvent,
+  error: ErrorEvent,
+  done: DoneEvent,
+}
+
+export const TERMINAL_EVENTS = ['answer', 'clarification', 'blocked', 'refusal', 'error']
+
+// ========================================== 10.5 corrections, merges ====
+
+export const CorrectIn = {
+  connection_id: 'int',
+  table: 'str',
+  pk_column: 'str',
+  pk_value: 'any',
+  column: 'str',
+  value: 'any',
   note: 'str',
-  options: ['arr', 'any'],
 }
 
-export const BlockedOut = {
-  mode: ['one', 'blocked'],
-  message_id: 'int',
-  refused_by: 'str',
-  reason: 'str',
-  layer: 'int',
-  // Absent when layer 1 caught it, which is how the interface shows the
-  // difference between "refused before any SQL existed" and "refused after"
-  // without a word of explanation.
-  statement: ['opt', 'str'],
+export const CorrectOut = {
+  row: ['map', Scalar],
+  mode: ['one', 'applied', 'pending'],
+  edit_id: ['opt', 'int'],
+  merge_id: ['opt', 'int'],
+  recalculated: 'bool',
 }
 
-export const RefusalOut = {
-  mode: ['one', 'refusal'],
-  message_id: 'int',
-  reason: 'str',
-  what_would_help: ['opt', 'str'],
+export const UndoIn = { edit_id: 'int', note: ['opt', 'str'] }
+
+export const UndoOut = { row: ['map', Scalar], edit_id: 'int', recalculated: 'bool' }
+
+export const MergeItem = {
+  id: 'int',
+  table: 'str',
+  row_key: 'str',
+  before: ['nullable', 'str'],
+  proposed: ['nullable', 'str'],
+  live: ['nullable', 'str'],
+  note: ['nullable', 'str'],
+  member: { id: 'int', email: 'str' },
+  state: ['one', 'open', 'merged', 'rejected', 'stale'],
+  raised_at: 'str',
 }
 
-/** A failure, not a refusal: retry strip, never a seal band (§13). */
-export const FailureOut = {
-  mode: ['one', 'failure'],
-  reason: 'str',
-  retryable: 'bool',
-  retry_after_seconds: ['opt', 'int'],
-}
-
-export const AskResponse = {
-  answer: AnswerOut,
-  clarify: ClarifyOut,
-  blocked: BlockedOut,
-  refusal: RefusalOut,
-  failure: FailureOut,
-}
-
-/** One event per pipeline step, so the ladder can name what is happening as
- *  it happens rather than showing an undifferentiated spinner. */
-export const PipelineStep = {
-  step: 'int',
-  name: 'str',
-  state: ['one', 'working', 'done', 'skipped', 'failed'],
-  detail: ['opt', 'str'],
-  elapsed_ms: ['opt', 'int'],
-}
-
-// ----------------------------------------------------------- corrections --
-
-export const EditResult = {
-  accepted: 'bool',
-  landed: ['one', 'real_table', 'overlay', 'refused'],
-  edit_log_id: ['opt', 'int'],
-  merge_request_id: ['opt', 'int'],
-  before_value: ['opt', 'str'],
-  after_value: ['opt', 'str'],
+export const ResolveIn = {
+  decision: ['one', 'approve', 'reject', 'apply_anyway'],
   reason: ['opt', 'str'],
 }
 
-export const MergeOut = {
-  id: 'int',
-  state: ['one', 'open', 'merged', 'rejected', 'stale'],
-  raised_by: 'str',
-  table: 'str',
-  pk_value: 'str',
-  column_name: 'str',
-  before_value: ['opt', 'str'],
-  proposed_value: 'str',
-  current_value: ['opt', 'str'], // populated only when the row moved
-  note: ['opt', 'str'],
-  created_at: 'str',
-}
-
-// --------------------------------------------------------------- threads --
-
-export const ThreadOut = { id: 'int', title: 'str', created_at: 'str' }
-
-export const MessageOut = { id: 'int', question: 'str', created_at: 'str' }
-
-export const ColumnOut = {
-  schema_name: 'str',
-  table_name: 'str',
-  column_name: 'str',
-  data_type: 'str',
-  description: ['opt', 'str'],
-  is_public: 'bool',
+export const ResolveOut = {
+  state: ['one', 'merged', 'rejected', 'stale'],
+  live_value: ['opt', 'str'],
 }
 
 export const HealthOut = {
   status: ['one', 'ok', 'degraded'],
+  models_ready: { generator: 'bool', retriever: 'bool' },
+  fallback_reachable: 'bool',
   version: 'str',
-  env: 'str',
-  databases: 'any',
-  llm: 'any',
 }
 
-/** Every 4xx and 5xx uses this. One shape, so the interface has one place to
- *  render a problem. */
-export const ErrorOut = { detail: 'str', code: ['opt', 'str'] }
+// ============================================================= routes ====
+
+/**
+ * Every route of §10 the interface calls, with its method and path. Voice
+ * (`POST /api/ask/voice`) and export (`GET /api/ask/{id}/export`) wait for
+ * step 6 and are deliberately absent. `call` is the live.js function, by
+ * name; `stream` routes answer with §10.6 events instead of JSON.
+ */
+export const ROUTES = [
+  // 10.1
+  { call: 'auth.signup', method: 'POST', path: '/api/auth/signup', request: SignupIn, response: SignupOut, open: true },
+  { call: 'auth.verify', method: 'POST', path: '/api/auth/verify', request: VerifyIn, response: SessionOut, open: true },
+  { call: 'auth.requestCode', method: 'POST', path: '/api/auth/login/request-otp', request: LoginIn, response: LoginStarted, open: true },
+  { call: 'auth.verifyCode', method: 'POST', path: '/api/auth/login/verify', request: LoginVerifyIn, response: SessionOut, open: true },
+  { call: 'auth.refresh', method: 'POST', path: '/api/auth/refresh', request: RefreshIn, response: RefreshOut, open: true },
+  { call: 'auth.logout', method: 'POST', path: '/api/auth/logout', status: 204 },
+  { call: 'auth.me', method: 'GET', path: '/api/auth/me', response: MeOut },
+  // 10.2
+  { call: 'org.get', method: 'GET', path: '/api/org', response: OrgSummary },
+  { call: 'org.people', method: 'GET', path: '/api/org/people', response: ['arr', PersonRow] },
+  { call: 'org.invite', method: 'POST', path: '/api/org/invitations', request: InvitationIn, response: InvitationOut },
+  { call: 'org.approve', method: 'POST', path: '/api/org/people/{id}/approve', response: ApproveOut },
+  { call: 'org.grant', method: 'POST', path: '/api/org/grants', request: GrantCreate, response: GrantWrapped },
+  { call: 'org.revoke', method: 'DELETE', path: '/api/org/grants/{id}', status: 204 },
+  { call: 'org.access', method: 'GET', path: '/api/org/access', response: AccessOut },
+  { call: 'org.setReadOnly', method: 'POST', path: '/api/org/tables/readonly', request: ReadOnlyIn, response: ReadOnlyOut },
+  // 10.3
+  { call: 'connections.list', method: 'GET', path: '/api/connections', response: ['arr', ConnectionItem] },
+  { call: 'connections.register', method: 'POST', path: '/api/connections', request: RegisterConnection, response: RegisterResult },
+  { call: 'datasets.preview', method: 'POST', path: '/api/datasets/preview', multipart: true, response: PreviewOut },
+  { call: 'datasets.upload', method: 'POST', path: '/api/datasets', multipart: true, response: DatasetOut },
+  { call: 'connections.schema', method: 'GET', path: '/api/schema/{id}', response: SchemaOut },
+  // 10.4
+  { call: 'ask.stream', method: 'POST', path: '/api/ask', request: AskIn, stream: true },
+  { call: 'ask.clarify', method: 'POST', path: '/api/ask/{id}/clarify', request: ClarifyIn, stream: true },
+  { call: 'ask.feedback', method: 'POST', path: '/api/ask/{id}/feedback', request: FeedbackIn, status: 204 },
+  { call: 'ask.threads', method: 'GET', path: '/api/threads', response: ['arr', ThreadOut] },
+  { call: 'ask.thread', method: 'GET', path: '/api/threads/{id}', response: ThreadDetail },
+  // 10.5
+  { call: 'corrections.correct', method: 'POST', path: '/api/rows/correct', request: CorrectIn, response: CorrectOut },
+  { call: 'corrections.undo', method: 'POST', path: '/api/rows/undo', request: UndoIn, response: UndoOut },
+  { call: 'corrections.merges', method: 'GET', path: '/api/merges', response: ['arr', MergeItem] },
+  { call: 'corrections.resolve', method: 'POST', path: '/api/merges/{id}/resolve', request: ResolveIn, response: ResolveOut },
+  { call: 'meta.health', method: 'GET', path: '/api/health', response: HealthOut, open: true },
+]
 
 // ----------------------------------------------------------- the checker --
 
@@ -266,8 +486,7 @@ export function check(shape, value, path = '$') {
 
   if (typeof shape === 'string') {
     if (!SCALARS[shape]) return [`${path}: unknown shape '${shape}'`]
-    if (!SCALARS[shape](value))
-      problems.push(`${path}: expected ${shape}, got ${describe(value)}`)
+    if (!SCALARS[shape](value)) problems.push(`${path}: expected ${shape}, got ${describe(value)}`)
     return problems
   }
 
@@ -276,6 +495,12 @@ export function check(shape, value, path = '$') {
 
     if (kind === 'opt') {
       if (value === null || value === undefined) return []
+      return check(rest[0], value, path)
+    }
+
+    if (kind === 'nullable') {
+      if (value === undefined) return [`${path}: missing (it may be null, but must be sent)`]
+      if (value === null) return []
       return check(rest[0], value, path)
     }
 
@@ -288,33 +513,34 @@ export function check(shape, value, path = '$') {
     }
 
     if (kind === 'arr') {
-      if (!Array.isArray(value)) {
-        problems.push(`${path}: expected an array, got ${describe(value)}`)
-        return problems
-      }
-      value.forEach((item, i) => {
-        problems.push(...check(rest[0], item, `${path}[${i}]`))
-      })
+      if (!Array.isArray(value)) return [`${path}: expected an array, got ${describe(value)}`]
+      value.forEach((item, i) => problems.push(...check(rest[0], item, `${path}[${i}]`)))
+      return problems
+    }
+
+    if (kind === 'map') {
+      if (!isObject(value)) return [`${path}: expected an object, got ${describe(value)}`]
+      for (const [key, item] of Object.entries(value))
+        problems.push(...check(rest[0], item, `${path}.${key}`))
       return problems
     }
 
     return [`${path}: unknown shape kind '${kind}'`]
   }
 
-  if (typeof shape === 'object' && shape !== null) {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      problems.push(`${path}: expected an object, got ${describe(value)}`)
-      return problems
-    }
+  if (isObject(shape)) {
+    if (!isObject(value)) return [`${path}: expected an object, got ${describe(value)}`]
     for (const [key, sub] of Object.entries(shape)) {
       const optional = Array.isArray(sub) && sub[0] === 'opt'
+      const nullable = Array.isArray(sub) && sub[0] === 'nullable'
       if (!(key in value)) {
-        if (!optional) problems.push(`${path}.${key}: missing`)
+        if (nullable) problems.push(`${path}.${key}: missing (it may be null, but must be sent)`)
+        else if (!optional) problems.push(`${path}.${key}: missing`)
         continue
       }
       problems.push(...check(sub, value[key], `${path}.${key}`))
     }
-    // extra="forbid" on the server side; the same rule here. A field the mock
+    // extra="forbid" on the server; the same rule here. A field the mock
     // invents is a field a screen will read and the API will never send.
     for (const key of Object.keys(value)) {
       if (!(key in shape)) problems.push(`${path}.${key}: unexpected field`)
@@ -323,6 +549,10 @@ export function check(shape, value, path = '$') {
   }
 
   return [`${path}: unusable shape`]
+}
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function describe(value) {

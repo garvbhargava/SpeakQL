@@ -1,32 +1,25 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 
-// Port 5173 is not a preference. It is the port the `web` service occupies in
-// the compose file and the only origin the API's CORS middleware allows
-// (backend/app/main.py). Changing it here means changing it in two other
-// places, so it is pinned rather than left to whatever Vite picks.
+// Port 5173 is not a preference. It is the port the `web` service occupies on
+// Full-Stack (v6.1 change list A9) and the origin the API's CORS middleware
+// allows (backend app/main.py). It is pinned rather than left to Vite.
+//
+// The API's address comes from VITE_API_BASE (src/api/http.js):
+// http://localhost:8000 while developing, empty (the same origin) on
+// Full-Stack. There is no dev proxy: the API allows this origin directly.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
     strictPort: true,
-    // The API is reached through this proxy in development, so the browser
-    // makes same-origin requests and the app ships one base URL — '' — in
-    // both environments. VITE_API_BASE overrides it when the API is elsewhere.
-    proxy: {
-      '/api': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      '/health': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:8000',
-        changeOrigin: true,
-      },
-    },
   },
   build: { outDir: 'dist', sourcemap: true },
   test: {
-    environment: 'node',
+    environment: 'jsdom',
     include: ['src/**/*.test.js', 'src/**/*.test.jsx'],
+    setupFiles: ['src/test/setup.js'],
+    restoreMocks: true,
   },
 })

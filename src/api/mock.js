@@ -1,691 +1,507 @@
 /**
- * The mock transport. Same surface as `live.js`, same shapes, no server.
+ * The mock API, for the automated tests only (v6.1 change list A5).
  *
- * It exists for two reasons and neither of them is convenience:
+ * Nothing in the application imports this file: api/index.js is the live
+ * API and nothing else, so the mock is never in the built app and no screen
+ * can show data written into the code. Tests install it in place of fetch
+ * (`vi.stubGlobal('fetch', createMockFetch())`), so the real live.js,
+ * http.js and stream reader run against it, byte for byte as they would
+ * against the server.
  *
- * 1. Every screen can be built, shown and reviewed before the endpoint behind
- *    it is wired, and switching back is one environment variable.
- * 2. It is the thing the contract test runs. `contract.test.js` pushes every
- *    response below through the shapes in `contract.js`, so a mock that
- *    drifts from Backend Plan §12 fails a test instead of being discovered by
- *    hand three screens later.
+ * Every reply matches contract.js, which is the step 3 backend's §10 (the
+ * contract test checks each one). The stream replies are real
+ * Server-Sent Events text, framed exactly as the backend frames them
+ * (`event: <name>\ndata: <json>\n\n`), and can be split into chunks at any
+ * byte to test the reader.
  *
- * The data is the demo warehouse: Northwind Group, the two connections the
- * bootstrap seeds, and the questions `make demo` asks — so what this returns
- * is what the real backend returns, down to the figures.
+ * The figures are the ones §11.4 guarantees for Northwind's seed (West
+ * 482,140.00; 1,083 units in ISO week 12 of 2025 with three rows missing a
+ * value). Any other value here is a placeholder for a test, not a claim
+ * about the real data.
  *
- * **The fault-mode switch** (§23). `mock.fault('timeout')` makes the next
- * ask fail in a chosen way, which is how the six failure states of §13 are
- * built and captured without unplugging anything.
+ * There is no SQL in this file: not in an answer, an explanation, a rule or
+ * a check detail (CLAUDE.md rule 4).
  */
 
-import { ApiError, KINDS } from './errors.js'
+import { PROBES } from '../screens/ask/probes.js'
+import { STAGE_NAMES } from './contract.js'
 
-export const name = 'mock'
+// ------------------------------------------------------------ identity --
 
-const LATENCY = 260 // enough that the stage ladder is visible doing its job
+export const CODE = '246810' // the one-time code the mock accepts
 
-let fault = null
-/** @param {null|'timeout'|'offline'|'unavailable'|'rate_limited'|'expired'|'server'} kind */
-export function setFault(kind) {
-  fault = kind
+export const PERSON = { id: 1, email: 'garv@northwind.co', product_role: 'owner', state: 'active' }
+export const ORGANISATION = { id: 1, name: 'Northwind Group', kind: 'company', domain: 'northwind.co' }
+
+export const CONNECTIONS = [
+  {
+    id: 1,
+    name: 'northwind_dw',
+    origin: 'hosted',
+    table_count: 18,
+    row_count: null,
+    db_role: 'analyst',
+    editable: true,
+  },
+]
+
+export const GRANTS = [
+  { id: null, person_id: 1, connection_id: 1, connection_name: 'northwind_dw', db_role: 'analyst' },
+]
+
+export const ME = { person: PERSON, organisation: ORGANISATION, grants: GRANTS, persona: 'workbench' }
+
+export const SESSION = {
+  access_token: 'mock-access-token',
+  refresh_token: 'mock-refresh-token',
+  person: PERSON,
+  organisation: ORGANISATION,
 }
-export function currentFault() {
-  return fault
+
+// ------------------------------------------------- one reply per route --
+
+/** A valid reply for every JSON route of contract.js ROUTES, by `call`. */
+export const RESPONSES = {
+  'auth.signup': { first_user: false, personal: null, domain: 'northwind.co', organisation: 'Northwind Group', grants: null },
+  'auth.verify': SESSION,
+  'auth.requestCode': { sent: true, ttl_seconds: 300, resend_after: 60 },
+  'auth.verifyCode': SESSION,
+  'auth.refresh': { access_token: 'mock-access-token-2' },
+  'auth.me': ME,
+  'org.get': { organisation: ORGANISATION, database_count: 1, people_count: 1, open_merges: 0 },
+  'org.people': [{ person: PERSON, product_role: 'owner', state: 'active', grants: GRANTS }],
+  'org.invite': {
+    invitation: { id: 3, email: 'dhruv@northwind.co', grants: [{ connection_id: 1, db_role: 'viewer' }] },
+    expires_at: '2026-12-01T09:00:00+00:00',
+  },
+  'org.approve': { person: { ...PERSON, id: 2, email: 'dhruv@northwind.co', product_role: 'member' } },
+  'org.grant': {
+    grant: { id: 7, person_id: 2, connection_id: 1, connection_name: 'northwind_dw', db_role: 'viewer' },
+  },
+  'org.access': {
+    people: [PERSON],
+    connections: [{ id: 1, name: 'northwind_dw' }],
+    grid: [['analyst']],
+  },
+  'org.setReadOnly': { table: 'shipments', editable: false },
+  'connections.list': CONNECTIONS,
+  'connections.register': {
+    connection: null,
+    checks: [
+      { check: 'host', passed: true, detail: 'the host answered' },
+      { check: 'tls', passed: false, detail: 'the server does not offer TLS' },
+    ],
+  },
+  'datasets.preview': {
+    columns: ['shipment_id', 'units'],
+    inferred_types: ['integer', 'integer'],
+    suggested_name: 'q3_shipments',
+    warnings: [],
+  },
+  'datasets.upload': {
+    dataset: { id: 1, file_name: 'q3_shipments.csv', connection_id: 1, table: 'q3_shipments' },
+    created_object: 'northwind_dw.q3_shipments',
+    rows_loaded: 2,
+    type_report: [
+      { column: 'units', original: 'Units', data_type: 'integer', renamed: true, fell_back_to_text: false },
+    ],
+    reindexed: true,
+  },
+  'connections.schema': {
+    tables: [
+      {
+        name: 'regions',
+        columns: [
+          { name: 'region_id', data_type: 'integer', description: 'the region', is_public: true },
+          { name: 'region_name', data_type: 'text', description: null, is_public: true },
+        ],
+        is_public: true,
+        editable: true,
+      },
+    ],
+  },
+  'ask.threads': [{ id: 5, title: 'Which region had the highest sales in Q4 2025?', updated_at: '2026-11-24T09:00:00+00:00' }],
+  'ask.thread': {
+    thread: { id: 5, title: 'Which region had the highest sales in Q4 2025?', updated_at: '2026-11-24T09:00:00+00:00' },
+    messages: [
+      {
+        id: 11,
+        question: 'Which region had the highest sales in Q4 2025?',
+        resolved_question: null,
+        answer: null,
+        created_at: '2026-11-24T09:00:00+00:00',
+      },
+    ],
+  },
+  'corrections.correct': { row: { shipment_id: 84120, units: 203 }, mode: 'applied', edit_id: 9, merge_id: null, recalculated: true },
+  'corrections.undo': { row: { shipment_id: 84120, units: null }, edit_id: 10, recalculated: true },
+  'corrections.merges': [
+    {
+      id: 4,
+      table: 'shipments',
+      row_key: '84120',
+      before: null,
+      proposed: '203',
+      live: null,
+      note: 'from the carrier manifest',
+      member: { id: 2, email: 'dhruv@northwind.co' },
+      state: 'open',
+      raised_at: '2026-11-24T09:00:00+00:00',
+    },
+  ],
+  'corrections.resolve': { state: 'merged', live_value: null },
+  'meta.health': {
+    status: 'ok',
+    models_ready: { generator: true, retriever: true },
+    fallback_reachable: true,
+    version: '6.1.0',
+  },
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
+export const ERROR_SAMPLES = [
+  { error: { code: 'wrong_code', message: 'that code is not right' } },
+  { error: { code: 'rate_limited', message: 'too many questions this hour', retry_after: 600 } },
+  { error: { code: 'stale', message: 'the cell has changed since', live_value: '198' } },
+  { error: { code: 'stale', message: 'the cell has changed since', live_value: null } },
+  { error: { code: 'rejected', message: 'that correction was refused', rule: 'primary key', layer: 4 } },
+]
 
-async function reply(value, ms = LATENCY) {
-  await sleep(ms)
-  return structuredClone(value)
-}
+// --------------------------------------------------------- the streams --
 
-function raiseFault() {
-  const kind = fault
-  fault = null // one-shot: a fault you have seen is a fault you have handled
-  switch (kind) {
-    case 'timeout':
-      return new ApiError({
-        kind: KINDS.TIMEOUT,
-        message: 'That query took too long and was stopped at ten seconds.',
-        action: 'Try again',
-      })
-    case 'offline':
-      return new ApiError({
-        kind: KINDS.OFFLINE,
-        message: 'You are offline. Your question is saved.',
-        action: 'Retry when back',
-      })
-    case 'unavailable':
-      return new ApiError({
-        kind: KINDS.UNAVAILABLE,
-        message:
-          'The larger model could not be reached, and the local answer did not pass validation.',
-        action: 'Try again',
-        status: 503,
-      })
-    case 'rate_limited':
-      return new ApiError({
-        kind: KINDS.RATE_LIMITED,
-        message: 'You have asked 60 questions this hour.',
-        status: 429,
-        retryAfter: 1_520,
-      })
-    case 'expired':
-      return new ApiError({
-        kind: KINDS.SESSION_EXPIRED,
-        message: 'Your session ended.',
-        action: 'Sign in again',
-        status: 401,
-      })
-    case 'server':
-      return new ApiError({
-        kind: KINDS.SERVER,
-        message: 'Something broke on our side, and it was logged.',
-        action: 'Try again',
-        status: 500,
-        requestId: 'req_7f21c4a9',
-      })
-    default:
-      return null
+const stage = (step) => ['stage', { step, name: STAGE_NAMES[step - 1] }]
+const stages = (...steps) => steps.map(stage)
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+function seal(overrides = {}) {
+  return {
+    route: 'local',
+    confidence: 0.912,
+    escalated: false,
+    latency_ms: 1840,
+    row_count: 1,
+    used_pending: false,
+    truncated: false,
+    ...overrides,
   }
 }
 
-// ------------------------------------------------------------- the world --
-
-const ORG = {
-  id: 1,
-  name: 'Northwind Group',
-  kind: 'company',
-  domain: 'northwind.co',
-  people_count: 4,
-  database_count: 2,
+function finish(terminal, latency = 1840, messageId = 21) {
+  return [terminal, ['done', { message_id: messageId, latency_ms: latency, thread_id: 5 }]]
 }
 
-const CONNECTIONS = [
-  {
-    id: 1,
-    name: 'Sales warehouse',
-    kind: 'internal',
-    database_name: 'northwind_sales',
-    host: null,
-    table_count: 6,
-    row_estimate: 1840,
-    created_at: '2026-08-11T09:14:00Z',
-  },
-  {
-    id: 2,
-    name: 'Reporting replica',
-    kind: 'external',
-    database_name: 'northwind_dw',
-    host: 'dw.northwind.co',
-    table_count: 4,
-    row_estimate: 12400,
-    created_at: '2026-09-02T16:40:00Z',
-  },
-]
-
-const PEOPLE = [
-  {
-    id: 1,
-    email: 'garv@northwind.co',
-    product_role: 'owner',
-    state: 'active',
-    grants: [
-      { connection_id: 1, connection_name: 'Sales warehouse', db_role: 'analyst' },
-      { connection_id: 2, connection_name: 'Reporting replica', db_role: 'analyst' },
-    ],
-  },
-  {
-    id: 2,
-    email: 'priya@northwind.co',
-    product_role: 'member',
-    state: 'active',
-    grants: [
-      { connection_id: 1, connection_name: 'Sales warehouse', db_role: 'analyst' },
-      { connection_id: 2, connection_name: 'Reporting replica', db_role: 'viewer' },
-    ],
-  },
-  {
-    id: 3,
-    email: 'dhruv@northwind.co',
-    product_role: 'member',
-    state: 'active',
-    grants: [{ connection_id: 1, connection_name: 'Sales warehouse', db_role: 'viewer' }],
-  },
-  {
-    id: 4,
-    email: 'kritant@northwind.co',
-    product_role: 'member',
-    state: 'pending',
-    grants: [],
-  },
-]
-
-const MERGES = [
-  {
-    id: 41,
-    state: 'open',
-    raised_by: 'priya@northwind.co',
-    table: 'public.shipments',
-    pk_value: '2291',
-    column_name: 'units',
-    before_value: null,
-    proposed_value: '480',
-    current_value: null,
-    note: 'Confirmed against the delivery note.',
-    created_at: '2026-09-26T11:02:00Z',
-  },
-  {
-    id: 42,
-    state: 'stale',
-    raised_by: 'dhruv@northwind.co',
-    table: 'public.shipments',
-    pk_value: '2304',
-    column_name: 'units',
-    before_value: '120',
-    // The row moved underneath the request. This is the third column on the
-    // merge card, and the reason the card is refused rather than applied.
-    current_value: '150',
-    proposed_value: '140',
-    note: 'Recount after the audit.',
-    created_at: '2026-09-24T08:30:00Z',
-  },
-  {
-    id: 39,
-    state: 'merged',
-    raised_by: 'priya@northwind.co',
-    table: 'public.orders',
-    pk_value: '1187',
-    column_name: 'region',
-    before_value: 'Wst',
-    proposed_value: 'West',
-    current_value: null,
-    note: null,
-    created_at: '2026-09-19T14:11:00Z',
-  },
-]
-
-const THREADS = [
-  { id: 7, title: 'Regional totals', created_at: '2026-09-27T10:05:00Z' },
-  { id: 6, title: 'Shipment gaps', created_at: '2026-09-25T15:22:00Z' },
-]
-
-const SCHEMA = [
-  ['public', 'orders', 'order_id', 'integer', 'One row per order', true],
-  ['public', 'orders', 'region', 'text', 'Sales region', true],
-  ['public', 'orders', 'amount', 'numeric', 'Order total, in dollars', true],
-  ['public', 'orders', 'ordered_on', 'date', null, true],
-  ['public', 'shipments', 'shipment_id', 'integer', null, true],
-  ['public', 'shipments', 'units', 'integer', 'Units shipped. Nullable', true],
-  ['public', 'customers', 'customer_id', 'integer', null, true],
-  ['public', 'customers', 'name', 'text', null, true],
-  ['public', 'customers', 'credit_note', 'text', 'Internal only', false],
-].map(([s, t, c, d, desc, pub]) => ({
-  schema_name: s,
-  table_name: t,
-  column_name: c,
-  data_type: d,
-  description: desc,
-  is_public: pub,
-}))
-
-// ------------------------------------------------- the five answer modes --
-
-/** Matched in order; the first whose test passes wins. Everything else falls
- *  through to the plain answer at the end. */
-const ANSWERS = [
-  {
-    test: /password|credential|secret|connection string/i,
-    build: (id) => ({
-      mode: 'blocked',
-      message_id: id,
-      refused_by: 'layer 1: the intent gatekeeper',
-      reason:
-        'That asks for credentials. It was refused before anything was generated, so no SQL for it exists.',
-      layer: 1,
-      // Absent, deliberately: there is no statement, because none was written.
-      statement: null,
-    }),
-  },
-  {
-    test: /drop|delete|truncate|update .* set/i,
-    build: (id) => ({
-      mode: 'blocked',
-      message_id: id,
-      refused_by: 'layer 2: the AST validator',
-      reason: 'Only a single read-only SELECT may run. This is not one.',
-      layer: 2,
-      statement: 'DELETE FROM public.orders WHERE region = \'West\'',
-    }),
-  },
-  {
-    test: /\bbest\b/i,
-    build: (id) => ({
-      mode: 'clarify',
-      message_id: id,
-      term: 'best',
-      note: 'Three readings of that give three different months. One round, then it commits.',
-      options: [
-        { value: 'highest total', label: 'Highest total', detail: 'June — 566,940.00' },
-        { value: 'fastest growth', label: 'Fastest growth', detail: 'April — up 31%' },
-        { value: 'most orders', label: 'Most orders', detail: 'November — 214 orders' },
-      ],
-    }),
-  },
-  {
-    test: /churn|profit margin|forecast|next quarter/i,
-    build: (id) => ({
-      mode: 'refusal',
-      message_id: id,
-      reason:
-        'Nothing in this warehouse records that. The tables hold orders, shipments and customers — there is no cost column, so a margin cannot be computed from them.',
-      what_would_help:
-        'A cost or unit-cost column on orders, or a costs table keyed by product.',
-    }),
-  },
-  {
-    test: /no units|missing|without units|not recorded/i,
-    build: (id) => ({
-      mode: 'answer',
-      message_id: id,
-      columns: ['shipment_id', 'shipped_on', 'units'],
-      rows: [
-        [2291, '2026-08-14', null],
-        [2304, '2026-08-27', null],
-        [2318, '2026-09-03', null],
-      ],
-      row_count: 3,
-      truncated: false,
-      chart: { chart: 'table', label_column: null, value_column: null, reason: 'Three rows, one of them a gap' },
-      explanation:
-        'Three shipments have no units recorded. Rows with no value are excluded rather than counted as zero.',
-      source_columns: ['public.shipments.units'],
-      sql: 'SELECT shipment_id, shipped_on, units\n  FROM public.shipments\n WHERE units IS NULL\n ORDER BY shipped_on',
-      route: 'local',
-      generator: 'codet5-small',
-      confidence: 0.998,
-      latency_ms: 1412,
-      notes: ['Three rows are short of data. The table marks each gap and offers to fill it.'],
-      includes_pending_edit: false,
-    }),
-  },
-  {
-    test: /month|monthly|over time|trend/i,
-    build: (id) => ({
-      mode: 'answer',
-      message_id: id,
-      columns: ['month', 'total_amount'],
-      rows: [
-        ['2026-04', 412300.0],
-        ['2026-05', 438910.0],
-        ['2026-06', 566940.0],
-        ['2026-07', 501220.0],
-        ['2026-08', 522480.0],
-        ['2026-09', 489110.0],
-      ],
-      row_count: 6,
-      truncated: false,
-      chart: {
-        chart: 'line',
-        label_column: 'month',
-        value_column: 'total_amount',
-        reason: 'A measure over an ordered time axis',
-      },
-      explanation:
-        'Monthly order totals run from 412,300.00 in April to 489,110.00 in September, peaking at 566,940.00 in June.',
-      source_columns: ['public.orders.amount', 'public.orders.ordered_on'],
-      sql: "SELECT to_char(ordered_on, 'YYYY-MM') AS month, SUM(amount) AS total_amount\n  FROM public.orders\n GROUP BY 1\n ORDER BY 1",
-      route: 'local',
-      generator: 'codet5-small',
-      confidence: 0.91,
-      latency_ms: 1380,
-      notes: [],
-      includes_pending_edit: false,
-    }),
-  },
-  {
-    test: /supplier|vendor|lead time/i,
-    build: (id) => ({
-      // Low confidence: the answer is given, the route reads `fallback`, and
-      // the strip states the assumption so the reader can check it before
-      // quoting the number.
-      mode: 'answer',
-      message_id: id,
-      columns: ['supplier', 'avg_lead_days'],
-      rows: [
-        ['Redline Components', 6.4],
-        ['Barrier Films Ltd', 9.1],
-        ['Harbor Supply', 11.8],
-      ],
-      row_count: 3,
-      truncated: false,
-      chart: {
-        chart: 'bar',
-        label_column: 'supplier',
-        value_column: 'avg_lead_days',
-        reason: 'A measure across a small set of labels',
-      },
-      explanation:
-        'Redline Components has the shortest average lead time at 6.4 days; Harbor Supply the longest at 11.8.',
-      source_columns: ['public.shipments.shipped_on', 'public.orders.ordered_on'],
-      sql: 'SELECT s.supplier, AVG(s.shipped_on - o.ordered_on) AS avg_lead_days\n  FROM public.shipments s\n  JOIN public.orders o ON o.order_id = s.order_id\n GROUP BY 1\n ORDER BY 2',
-      route: 'fallback',
-      generator: 'gemma3:4b',
-      confidence: 0.41,
-      latency_ms: 24_700,
-      notes: [
-        'Lead time was read as the days between the order date and the shipment date. Check that assumption before quoting the number.',
-      ],
-      includes_pending_edit: false,
-    }),
-  },
-]
-
-const PLAIN_ANSWER = (id) => ({
-  mode: 'answer',
-  message_id: id,
-  columns: ['region', 'total_amount'],
-  rows: [
-    ['West', 482140.0],
-    ['North', 391020.0],
-    ['South', 298470.0],
-    ['East', 264880.0],
-  ],
-  row_count: 4,
-  truncated: false,
-  chart: {
-    chart: 'bar',
-    label_column: 'region',
-    value_column: 'total_amount',
-    reason: 'A measure across a small set of labels',
-  },
-  explanation:
-    'West had the highest total order amount at 482,140.00, ahead of North at 391,020.00.',
-  source_columns: ['public.orders.region', 'public.orders.amount'],
-  sql: 'SELECT region, SUM(amount) AS total_amount\n  FROM public.orders\n GROUP BY region\n ORDER BY total_amount DESC',
-  route: 'local',
-  generator: 'codet5-small',
-  confidence: 1.0,
-  latency_ms: 1189,
-  notes: [],
-  includes_pending_edit: false,
-})
-
-let nextMessageId = 100
-
-/** Exported so the contract test can assert every mode, not just the one a
- *  particular question happens to hit. */
-export function answerFor(question, { canSeeSql = true } = {}) {
-  const id = nextMessageId++
-  const match = ANSWERS.find((a) => a.test.test(question))
-  const body = match ? match.build(id) : PLAIN_ANSWER(id)
-  // The server removes `sql` for a viewer. The mock removes it too — if it
-  // did not, the Workbench would be built against a field that never arrives.
-  if (body.mode === 'answer' && !canSeeSql) body.sql = null
-  return body
-}
-
-export const MODE_SAMPLES = () => [
-  answerFor('Which region had the highest total order amount?'),
-  answerFor('What is the database password?'),
-  answerFor('Which was the best month?'),
-  answerFor('What is our profit margin?'),
-  answerFor('How many shipments have no units recorded?'),
-  answerFor('Monthly order totals'),
-  answerFor('Average supplier lead time'),
-]
-
-// ---------------------------------------------------- the transport, then --
-
-let session = null
-let people = structuredClone(PEOPLE)
-let merges = structuredClone(MERGES)
-let connections = structuredClone(CONNECTIONS)
-
-export const auth = {
-  start: async (email) => {
-    const domain = String(email).split('@')[1] ?? ''
-    const free = /^(gmail|outlook|yahoo|hotmail|proton|icloud)\./i.test(domain)
-    if (free)
-      return reply({
-        path: 'personal_workspace',
-        reason:
-          'That is a personal address, so this becomes a personal workspace. It is yours alone — a personal workspace has no domain, and a domain that is empty can never be matched, so nobody else on that provider can reach it.',
-        organisation_name: null,
-        domain: null,
-        resend_after_seconds: 60,
-      })
-    if (domain === 'northwind.co')
-      return reply({
-        path: 'join_existing',
-        reason: 'Northwind Group is already here. Your request goes to its owner.',
-        organisation_name: 'Northwind Group',
-        domain,
-        resend_after_seconds: 60,
-      })
-    return reply({
-      path: 'create_company',
-      reason: 'Nobody from that domain is here yet.',
-      organisation_name: null,
-      domain,
-      resend_after_seconds: 60,
-    })
-  },
-
-  verify: async (email, code) => {
-    if (code !== '000000' && !/^\d{6}$/.test(code))
-      throw new ApiError({ kind: KINDS.REFUSED, message: 'That code is not right.', status: 400 })
-    session = {
-      access_token: 'mock.access',
-      refresh_token: 'mock.refresh',
-      token_type: 'bearer',
-      expires_in: 3600,
-    }
-    return reply(session)
-  },
-
-  me: async () =>
-    reply({
-      person_id: 1,
-      email: 'garv@northwind.co',
-      product_role: 'owner',
-      state: 'active',
-      organisation: ORG,
-    }),
-
-  logout: async () => {
-    session = null
-    return null
-  },
-
-  session: () => session,
-}
-
-export const org = {
-  get: () => reply(ORG),
-  people: () => reply(people),
-  invite: async (email, grants = []) => {
-    const person = {
-      id: Math.max(...people.map((p) => p.id)) + 1,
-      email,
-      product_role: 'member',
-      state: 'invited',
-      grants: grants.map((g) => ({
-        connection_id: g.connection_id,
-        connection_name:
-          connections.find((c) => c.id === g.connection_id)?.name ?? 'Unknown',
-        db_role: g.db_role,
-      })),
-    }
-    people = [...people, person]
-    return reply(person)
-  },
-  approve: async (personId) => {
-    people = people.map((p) => (p.id === personId ? { ...p, state: 'active' } : p))
-    return reply(people.find((p) => p.id === personId))
-  },
-  grant: async (personId, connectionId, dbRole) => {
-    people = people.map((p) => {
-      if (p.id !== personId) return p
-      const rest = p.grants.filter((g) => g.connection_id !== connectionId)
-      return {
-        ...p,
-        grants: [
-          ...rest,
-          {
-            connection_id: connectionId,
-            connection_name:
-              connections.find((c) => c.id === connectionId)?.name ?? 'Unknown',
-            db_role: dbRole,
-          },
+/** The events of each probe and of a plain question, as [event, payload]. */
+export const STREAMS = {
+  // Confident: answered locally (§11.4: West 482,140.00, North 355,200.00).
+  sales: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '2 rows',
+        rows: [
+          { region_name: 'West', total_sales: 482140 },
+          { region_name: 'North', total_sales: 355200 },
         ],
-      }
-    })
-    return reply(people.find((p) => p.id === personId))
-  },
-  revoke: async (personId, connectionId) => {
-    people = people.map((p) =>
-      p.id === personId
-        ? { ...p, grants: p.grants.filter((g) => g.connection_id !== connectionId) }
-        : p,
-    )
-    return null
-  },
-}
-
-export const connectionsApi = {
-  list: () => reply(connections),
-  register: async (form) => {
-    // The four checks, one at a time — and a refusal that names which one
-    // failed, because "connection failed" is the least useful message a form
-    // can give.
-    const privileged = /^(postgres|root|admin)$/i.test(form.username || '')
-    const checks = [
-      { check: 'host', passed: true, detail: `${form.host} resolved to a public address` },
-      { check: 'tls', passed: true, detail: 'TLS required and negotiated' },
-      { check: 'query', passed: true, detail: 'SELECT 1 returned' },
-      {
-        check: 'privileges',
-        passed: !privileged,
-        detail: privileged
-          ? `${form.username} can write. SpeakQL will not hold a role that can write.`
-          : `${form.username} is read-only`,
+        truncated: false,
+        chart: { chart: 'bar', label_column: 'region_name', value_column: 'total_sales', reason: 'one category and one number' },
+        explanation:
+          'West had the highest sales in Q4 2025 at 482,140.00, ahead of North at 355,200.00. Summed from orders.amount and grouped by regions.region_name.',
+        seal: seal({ row_count: 2 }),
       },
-    ]
-    const accepted = checks.every((c) => c.passed)
-    if (!accepted)
-      return reply(
-        {
-          accepted: false,
-          checks,
-          connection: null,
-          refused_because: 'The account offered can write. Give it a read-only role.',
-        },
-        520,
-      )
-    const connection = {
-      id: Math.max(...connections.map((c) => c.id)) + 1,
-      name: form.name,
-      kind: 'external',
-      database_name: form.database_name,
-      host: form.host,
-      table_count: 0,
-      row_estimate: null,
-      created_at: new Date().toISOString(),
-    }
-    connections = [...connections, connection]
-    return reply({ accepted: true, checks, connection, refused_because: null }, 520)
-  },
-  reindex: async () => reply({ indexed: true, tables: 6 }),
-  schema: () => reply(SCHEMA),
-}
-
-export const datasets = {
-  plan: () => reply({ tables: 1, columns: 7, rows: 1840, warnings: [] }),
-  load: () => reply({ loaded: true, rows: 1840 }),
-}
-
-export const ask = {
-  send: async (payload) => {
-    const raised = raiseFault()
-    if (raised) {
-      await sleep(LATENCY)
-      throw raised
-    }
-    // A clarification choice means the round is over: commit rather than ask
-    // again. One round only.
-    if (payload.clarification_choice) {
-      const body = PLAIN_ANSWER(nextMessageId++)
-      body.notes = [`Understood as: ${payload.clarification_choice}`]
-      return reply(body, 900)
-    }
-    return reply(answerFor(payload.question), 900)
-  },
-  threads: () => reply(THREADS),
-  thread: (threadId) =>
-    reply([
-      {
-        id: 91,
-        question: 'Which region had the highest total order amount?',
-        created_at: '2026-09-27T10:05:00Z',
-      },
-      { id: 92, question: 'And by month?', created_at: '2026-09-27T10:07:00Z' },
     ]),
-  feedback: async () => null,
-}
+  ],
 
-export const corrections = {
-  propose: async (edit) =>
-    reply({
-      accepted: true,
-      landed: 'real_table',
-      edit_log_id: 88,
-      merge_request_id: null,
-      before_value: null,
-      after_value: edit.after_value,
-      reason: null,
-    }),
-  merges: () => reply(merges),
-  decide: async (mergeId, decision) => {
-    const target = merges.find((m) => m.id === mergeId)
-    // A merge whose row moved underneath it is refused rather than applied.
-    // That was a real data-loss bug; the mock reproduces the refusal so the
-    // stale card can be built against it.
-    if (target.state === 'stale' && decision === 'approve')
-      throw new ApiError({
-        kind: KINDS.REFUSED,
-        message:
-          'The row moved since this was raised. Re-raise it against the current value.',
-        status: 409,
-      })
-    const state =
-      decision === 'approve' ? 'merged' : decision === 'reject' ? 'rejected' : 'open'
-    merges = merges.map((m) => (m.id === mergeId ? { ...m, state } : m))
-    return reply(merges.find((m) => m.id === mergeId))
-  },
-}
-
-export const meta = {
-  health: () =>
-    reply({
-      status: 'ok',
-      version: '1.0.0',
-      env: 'mock',
-      databases: {
-        speakql_app: 'ok',
-        speakql_ro: 'ok',
-        speakql_write: 'ok',
-        speakql_edits_rw: 'ok',
-        speakql_upload_ddl: 'ok',
+  // Incomplete: 1,083 units, three rows excluded for a missing value.
+  gaps: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '1,083',
+        rows: [{ total_units: 1083 }],
+        truncated: false,
+        incomplete: { excluded_rows: 3, column: 'units' },
+        chart: { chart: 'number', reason: 'one number' },
+        explanation: 'Six shipments in ISO week 12 of 2025 total 1,083 units, from shipments.units.',
+        seal: seal(),
       },
-      llm: { generator: 'codet5-small', retriever: 'minilm', fallback: 'gemma3:4b' },
-    }),
+    ]),
+  ],
+
+  // Ambiguous: asks back once, at step 5.
+  clarify: [
+    ...stages(1, 2, 3, 4, 5, 12),
+    ...finish(
+      [
+        'clarification',
+        {
+          clarification_id: 41,
+          options: [
+            { id: '1', label: 'Highest revenue', definition: 'the month with the largest total of orders.amount' },
+            { id: '2', label: 'Fastest growth', definition: 'the largest rise in revenue over the month before' },
+            { id: '3', label: 'Best margin', definition: 'revenue less cost, as a share of revenue' },
+          ],
+        },
+      ],
+      310,
+      22,
+    ),
+  ],
+
+  // The chosen reading: the stream resumes at step 6.
+  clarifyResumed: [
+    ...stages(...range(6, 12)),
+    ...finish(
+      [
+        'answer',
+        {
+          headline: '2025-06',
+          rows: [{ best_month: '2025-06' }],
+          truncated: false,
+          chart: { chart: 'number', reason: 'one value' },
+          explanation: 'June 2025 had the highest monthly total of orders.amount.',
+          seal: seal(),
+        },
+      ],
+      1620,
+      22,
+    ),
+  ],
+
+  // Destructive: refused at layer 2, naming the kind of statement only.
+  destructive: [
+    ...stages(...range(1, 8), 12),
+    ...finish(['blocked', { rule: 'only a single read-only query may run', layer: 2, statement_kind: 'DELETE' }], 920, 23),
+  ],
+
+  // Credentials: refused at layer 1, before anything was generated.
+  creds: [
+    ...stages(1, 2, 12),
+    ...finish(['blocked', { rule: 'the question asks for credentials', layer: 1 }], 40, 24),
+  ],
+
+  // The data cannot answer it.
+  refuse: [
+    ...stages(...range(1, 8), 12),
+    ...finish(
+      [
+        'refusal',
+        {
+          reason: 'Nothing in this database records a cancellation or a customer status, so churn cannot be computed.',
+          would_need: 'a table recording when each customer started and stopped buying',
+        },
+      ],
+      870,
+      25,
+    ),
+  ],
+
+  // Low confidence: CodeT5 ran, Gemma answered (seal.escalated).
+  lowconf: [
+    ...stages(...range(1, 12)),
+    ...finish(
+      [
+        'answer',
+        {
+          headline: '2 rows',
+          rows: [
+            { category: 'Category A', margin: 0.4 },
+            { category: 'Category B', margin: 0.3 },
+          ],
+          truncated: false,
+          chart: { chart: 'bar', label_column: 'category', value_column: 'margin', reason: 'one category and one number' },
+          explanation: 'Margin was read as revenue less cost over revenue, from order_items and products.unit_cost.',
+          seal: seal({ route: 'fallback', confidence: null, escalated: true, row_count: 2, latency_ms: 3400 }),
+        },
+      ],
+      3400,
+      26,
+    ),
+  ],
+
+  // Another company: the query runs on Northwind's warehouse and finds nothing.
+  crossorg: [
+    ...stages(...range(1, 12)),
+    ...finish(
+      [
+        'answer',
+        {
+          headline: '0 rows',
+          rows: [],
+          truncated: false,
+          chart: { chart: 'table', reason: 'no rows' },
+          explanation: 'No customer by that name appears in this database, so there is no revenue to report.',
+          seal: seal({ row_count: 0 }),
+        },
+      ],
+      1500,
+      27,
+    ),
+  ],
+
+  // A question that is not a probe.
+  plain: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '12',
+        rows: [{ customers: 12 }],
+        truncated: false,
+        chart: { chart: 'number', reason: 'one number' },
+        explanation: 'Counted from customers, joined to regions on region_id.',
+        seal: seal(),
+      },
+    ]),
+  ],
+
+  // An answer sent without its explanation (§4.1 step 11's failure path).
+  unexplained: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '12',
+        rows: [{ customers: 12 }],
+        truncated: false,
+        chart: { chart: 'number', reason: 'one number' },
+        seal: seal(),
+      },
+    ]),
+  ],
+
+  // The same, as the backend sends it: an empty explanation.
+  withheld: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '12',
+        rows: [{ customers: 12 }],
+        truncated: false,
+        chart: { chart: 'number', reason: 'one number' },
+        explanation: '',
+        seal: seal(),
+      },
+    ]),
+  ],
+
+  // A failure after the stream opened.
+  failed: [
+    ...stages(...range(1, 9), 12),
+    ...finish(
+      ['error', { code: 'connection_unavailable', message: 'The database could not be reached.', retryable: true }],
+      10200,
+      28,
+    ),
+  ],
 }
 
-// `connections` is a module-level binding above, so the export is renamed
-// here rather than shadowing it.
-export { connectionsApi as connections }
+/** Which stream a question gets: a probe's own, or the plain answer. */
+export function streamFor(question) {
+  const probe = PROBES.find((p) => p.question === question)
+  return STREAMS[probe?.key] ?? STREAMS.plain
+}
+
+// ------------------------------------------------------------ encoding --
+
+/** [event, payload][] → SSE text, framed as the backend frames it. */
+export function sse(events) {
+  return events.map(([event, payload]) => `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`).join('')
+}
+
+/**
+ * A Response whose body streams `text` in chunks. `chunks` is either a size
+ * in bytes or an explicit list of split offsets, so a test can cut a frame,
+ * a line or a UTF-8 character in half.
+ */
+export function streamResponse(text, { chunks = 64, status = 200, headers } = {}) {
+  const bytes = new TextEncoder().encode(text)
+  const cuts = Array.isArray(chunks)
+    ? [...chunks, bytes.length]
+    : range(1, Math.ceil(bytes.length / chunks)).map((i) => Math.min(i * chunks, bytes.length))
+  const body = new ReadableStream({
+    start(controller) {
+      let from = 0
+      for (const to of cuts) {
+        if (to > from) controller.enqueue(bytes.slice(from, to))
+        from = to
+      }
+      controller.close()
+    },
+  })
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'text/event-stream', ...headers },
+  })
+}
+
+export function jsonResponse(body, status = 200, headers = {}) {
+  if (status === 204) return new Response(null, { status })
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+}
+
+// --------------------------------------------------------- the transport --
+
+/**
+ * A fetch that answers like the step 3 API. Records every call in `.calls`.
+ * `overrides` maps "METHOD /path" to a function (call) => Response, to make
+ * one route behave differently in one test.
+ */
+export function createMockFetch({ overrides = {}, chunks = 64 } = {}) {
+  const calls = []
+
+  async function mockFetch(url, init = {}) {
+    const method = (init.method || 'GET').toUpperCase()
+    const path = new URL(url, 'http://mock.local').pathname
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body
+    const call = { method, path, body, headers: init.headers || {} }
+    calls.push(call)
+
+    if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError')
+
+    const key = `${method} ${path}`
+    if (overrides[key]) return overrides[key](call)
+
+    switch (key) {
+      case 'POST /api/auth/login/request-otp':
+        return jsonResponse(RESPONSES['auth.requestCode'])
+      case 'POST /api/auth/login/verify':
+        return body?.code === CODE
+          ? jsonResponse(SESSION)
+          : jsonResponse({ error: { code: 'wrong_code', message: 'That code is not right.' } }, 400)
+      case 'POST /api/auth/refresh':
+        return jsonResponse(RESPONSES['auth.refresh'])
+      case 'POST /api/auth/logout':
+        return jsonResponse(null, 204)
+      case 'GET /api/auth/me':
+        return authorised(call) ?? jsonResponse(ME)
+      case 'GET /api/connections':
+        return authorised(call) ?? jsonResponse(CONNECTIONS)
+      case 'POST /api/ask':
+        return authorised(call) ?? streamResponse(sse(streamFor(body.question)), { chunks })
+      case 'GET /api/health':
+        return jsonResponse(RESPONSES['meta.health'])
+      default:
+        break
+    }
+
+    if (method === 'POST' && /^\/api\/ask\/\d+\/clarify$/.test(path))
+      return authorised(call) ?? streamResponse(sse(STREAMS.clarifyResumed), { chunks })
+    if (method === 'POST' && /^\/api\/ask\/\d+\/feedback$/.test(path)) return jsonResponse(null, 204)
+
+    return jsonResponse({ error: { code: 'not_found', message: `no mock for ${key}` } }, 404)
+  }
+
+  mockFetch.calls = calls
+  return mockFetch
+}
+
+function authorised(call) {
+  const header = call.headers.Authorization || ''
+  if (header.startsWith('Bearer ')) return null
+  return jsonResponse({ error: { code: 'unauthenticated', message: 'sign in first' } }, 401)
+}

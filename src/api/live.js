@@ -1,41 +1,55 @@
 /**
- * The live transport: one function per endpoint in Backend Plan §12.
+ * One function per route of Backend Specification v6.1 §10 (contract.js
+ * ROUTES lists them, and contract.test.js checks each method, path and
+ * body). Every screen calls one of these. No screen builds a URL.
  *
- * Every screen calls one of these. No screen builds a URL, and no screen
- * imports mock data — which is the rule that makes the mock and the API
- * interchangeable (Spec §24).
+ * Not here yet, by design: voice and export, which wait for step 6.
  */
 
-import { get, post, del } from './http.js'
+import { del, get, openStream, post } from './http.js'
 import * as tokens from './tokens.js'
 
-export const name = 'live'
+/** Keep only what a later request needs: the two tokens. */
+function keep(session) {
+  tokens.write({ access_token: session.access_token, refresh_token: session.refresh_token })
+  return session
+}
 
-// ------------------------------------------------------------------ auth --
+// ------------------------------------------------------- 10.1 auth --
 
 export const auth = {
-  /** Step one: say who you are, and be told what happens next — before you
-   *  commit to it. `path` drives the interface's one question. */
-  start: (email, inviteToken = null) =>
-    post('/api/auth/start', { email, invite_token: inviteToken }, { auth: false }),
+  /** Say who you are, and be told what happens next before committing to
+   *  it: {first_user, personal?, domain?, organisation?, grants?}. */
+  signup: (email, inviteToken = null) =>
+    post('/api/auth/signup', inviteToken ? { email, invite_token: inviteToken } : { email }, {
+      auth: false,
+    }),
 
-  /** Step two: the six digits. `asOwner` is consulted only on the
-   *  create_company path and ignored everywhere else. */
-  verify: async (email, code, asOwner = false) => {
-    const session = await post(
-      '/api/auth/verify',
-      { email, code, as_owner: asOwner },
-      { auth: false },
-    )
-    tokens.write(session)
-    return session
-  },
+  /** The signup code. `roleChoice` ('setting_up' | 'joining') only when
+   *  signup said first_user. */
+  verify: async (email, code, roleChoice = null) =>
+    keep(
+      await post(
+        '/api/auth/verify',
+        roleChoice ? { email, code, role_choice: roleChoice } : { email, code },
+        { auth: false },
+      ),
+    ),
 
-  me: () => get('/api/auth/me'),
+  /** {sent, ttl_seconds, resend_after}. `sent` is true for any well-formed
+   *  address; whether an account exists is not something a stranger learns. */
+  requestCode: (email) => post('/api/auth/login/request-otp', { email }, { auth: false }),
+
+  verifyCode: async (email, code) =>
+    keep(await post('/api/auth/login/verify', { email, code }, { auth: false })),
+
+  /** http.js refreshes by itself on a 401; this is the same call, by hand. */
+  refresh: (refreshToken) =>
+    post('/api/auth/refresh', { refresh_token: refreshToken }, { auth: false, retryOn401: false }),
 
   logout: async () => {
     try {
-      await post('/api/auth/logout', undefined)
+      await post('/api/auth/logout', undefined, { retryOn401: false })
     } finally {
       // The local session goes whatever the server said. A logout that
       // leaves a token behind because the network blinked is a bug with
@@ -44,67 +58,94 @@ export const auth = {
     }
   },
 
+  me: () => get('/api/auth/me'),
+
   session: () => tokens.read(),
 }
 
-// ---------------------------------------------------------- organisation --
+// ----------------------------------------------- 10.2 organisation --
 
 export const org = {
   get: () => get('/api/org'),
   people: () => get('/api/org/people'),
-  invite: (email, grants = []) =>
-    post('/api/org/invite', { email, product_role: 'member', grants }),
+  invite: (email, grants = []) => post('/api/org/invitations', { email, grants }),
   approve: (personId) => post(`/api/org/people/${personId}/approve`, undefined),
   grant: (personId, connectionId, dbRole) =>
-    post(`/api/org/people/${personId}/grants`, {
-      connection_id: connectionId,
-      db_role: dbRole,
-    }),
-  revoke: (personId, connectionId) =>
-    del(`/api/org/people/${personId}/grants/${connectionId}`),
+    post('/api/org/grants', { person_id: personId, connection_id: connectionId, db_role: dbRole }),
+  revoke: (grantId) => del(`/api/org/grants/${grantId}`),
+  access: () => get('/api/org/access'),
+  setReadOnly: (connectionId, table, readOnly) =>
+    post('/api/org/tables/readonly', { connection_id: connectionId, table, read_only: readOnly }),
 }
 
-// ------------------------------------------------------------- databases --
+// ------------------------------------ 10.3 databases, uploads, schema --
 
 export const connections = {
   list: () => get('/api/connections'),
-  /** Returns a ConnectionResult, whose four checks are reported one at a
-   *  time. A refusal here is an answer, not an error. */
+  /** {connection, checks[]}: the four checks of §8.3, one at a time. A failed
+   *  check is an answer, not an error. */
   register: (form) => post('/api/connections', form),
-  reindex: (connectionId) => post(`/api/connections/${connectionId}/reindex`, undefined),
   schema: (connectionId) => get(`/api/schema/${connectionId}`),
 }
 
 export const datasets = {
-  plan: (payload) => post('/api/datasets/plan', payload),
-  load: (payload) => post('/api/datasets/load', payload),
+  preview: (file) => post('/api/datasets/preview', form({ file })),
+  /** `destination` = {mode: 'new'|'existing', connection_id?, database_name?,
+   *  table_name}, sent as a JSON string beside the file (§8.2). */
+  upload: (file, destination) =>
+    post('/api/datasets', form({ file, destination: JSON.stringify(destination) })),
 }
 
-// ---------------------------------------------------------------- asking --
+function form(fields) {
+  const data = new FormData()
+  for (const [name, value] of Object.entries(fields)) data.append(name, value)
+  return data
+}
+
+// ------------------------------------------------------ 10.4 asking --
 
 export const ask = {
-  /** One question in, one of five outcomes out. The five are different
-   *  shapes, and `mode` says which. */
-  send: (payload, { signal } = {}) => post('/api/ask', payload, { signal }),
+  /** Opens the §10.6 stream and returns the Response; read it with
+   *  api/stream.js (the useAnswerStream hook does). */
+  stream: ({ question, connectionId, threadId = null, persona }, { signal } = {}) =>
+    openStream(
+      '/api/ask',
+      threadId == null
+        ? { question, connection_id: connectionId, persona }
+        : { question, connection_id: connectionId, thread_id: threadId, persona },
+      { signal },
+    ),
+
+  /** The chosen reading of a clarification; the stream resumes at step 6. */
+  clarify: (messageId, { clarificationId, optionId }, { signal } = {}) =>
+    openStream(
+      `/api/ask/${messageId}/clarify`,
+      { clarification_id: clarificationId, option_id: optionId },
+      { signal },
+    ),
+
+  feedback: (messageId, rating, comment = null) =>
+    post(`/api/ask/${messageId}/feedback`, comment ? { rating, comment } : { rating }),
+
   threads: () => get('/api/threads'),
   thread: (threadId) => get(`/api/threads/${threadId}`),
-  feedback: (messageId, payload) => post(`/api/feedback/${messageId}`, payload),
 }
 
-// ----------------------------------------------------------- corrections --
+// ---------------------------------------- 10.5 corrections, merges --
 
 export const corrections = {
-  /** An owner's correction writes the real table; a member's raises a merge
-   *  request. `landed` says which happened, because they are genuinely
-   *  different things and the interface must not blur them. */
-  propose: (edit) => post('/api/rows/edit', edit),
+  /** {row, mode: applied|pending, edit_id?, merge_id?, recalculated}. */
+  correct: (edit) => post('/api/rows/correct', edit),
+  /** 409 with the live value when the cell has moved since (v6.1). */
+  undo: (editId, note = null) =>
+    post('/api/rows/undo', note ? { edit_id: editId, note } : { edit_id: editId }),
   merges: () => get('/api/merges'),
-  decide: (mergeId, decision, reason = null) =>
-    post(`/api/merges/${mergeId}`, { decision, reason }),
+  resolve: (mergeId, decision, reason = null) =>
+    post(`/api/merges/${mergeId}/resolve`, reason ? { decision, reason } : { decision }),
 }
 
-// ------------------------------------------------------------------ meta --
+// ------------------------------------------------------------- meta --
 
 export const meta = {
-  health: () => get('/health', { auth: false }),
+  health: () => get('/api/health', { auth: false }),
 }
