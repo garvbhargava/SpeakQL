@@ -131,6 +131,13 @@ def test_a_category_and_a_measure_is_a_bar():
     assert spec.value_column == "total_amount"
 
 
+@pytest.mark.parametrize("categories, chart", [(12, ChartType.BAR), (13, ChartType.TABLE)])
+def test_a_bar_holds_at_most_twelve_categories(categories, chart):
+    """§4.2: one category (up to 12) and one number is a bar; above it, a table."""
+    rows = [(f"region {n}", Decimal(n)) for n in range(categories)]
+    assert visualiser.choose(["region_name", "total_amount"], rows).chart is chart
+
+
 def test_a_date_and_a_measure_is_a_line():
     spec = visualiser.choose(
         ["month", "total_amount"],
