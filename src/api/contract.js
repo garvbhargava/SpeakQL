@@ -15,6 +15,15 @@
  * Where step 3's code and docs/step3-gap-analysis.md disagree, the code
  * wins. Each such case is marked "STEP 3:" beside the field.
  *
+ * Step 4b adds fields the step 4b screens need (docs/step5-contract-gaps.md):
+ *   "STEP 5 (D10)"       committed on the backend's v61/5-internals
+ *                        (docs/decisions.md D10), not yet served on :8000.
+ *   "PROPOSED (step 5)"  not yet in any backend branch; the shape proposed
+ *                        in docs/step5-contract-gaps.md (gaps 13 and 14).
+ * Each is optional here ('opt') so the interface works against the step 3
+ * API that is live today and against step 5 when it lands. Tighten them to
+ * required once step 5 is live.
+ *
  * The vocabulary is deliberately small:
  *   'str' 'int' 'num' 'bool' 'any'        a scalar
  *   ['one', 'a', 'b']                     a literal union
@@ -202,11 +211,27 @@ export const RegisterResult = {
   checks: ['arr', ConnectionCheck],
 }
 
+/** PROPOSED (step 5, gaps 13 and 14): `row_count` before anything is
+ *  loaded; with a `destination` sent beside the file, `created_object` is
+ *  the name the upload would create and `refused` why it would not be. */
 export const PreviewOut = {
   columns: ['arr', 'str'],
   inferred_types: ['arr', 'str'],
   suggested_name: 'str',
   warnings: ['arr', 'str'],
+  row_count: ['opt', 'int'],
+  created_object: ['opt', 'str'],
+  refused: ['opt', 'str'],
+}
+
+/** Where an upload lands (§8.2); sent as a JSON string in the multipart
+ *  field `destination`, to POST /api/datasets and (PROPOSED, gap 14) to the
+ *  preview. */
+export const Destination = {
+  mode: ['one', 'new', 'existing'],
+  connection_id: ['opt', 'int'],
+  database_name: ['opt', 'str'],
+  table_name: 'str',
 }
 
 export const DatasetOut = {
@@ -220,17 +245,21 @@ export const DatasetOut = {
   reindexed: 'bool',
 }
 
-export const SchemaOut = {
-  tables: [
-    'arr',
-    {
-      name: 'str',
-      columns: ['arr', { name: 'str', data_type: 'str', description: ['nullable', 'str'], is_public: 'bool' }],
-      is_public: 'bool',
-      editable: 'bool',
-    },
-  ],
+/** STEP 5 (D10, gaps 4 and 5): `primary_key` is the column a correction
+ *  names (null when there is none, or a viewer cannot see it);
+ *  `not_editable_because` says why `editable` is false, and is null exactly
+ *  when it is true. */
+export const SchemaTable = {
+  name: 'str',
+  columns: ['arr', { name: 'str', data_type: 'str', description: ['nullable', 'str'], is_public: 'bool' }],
+  is_public: 'bool',
+  editable: 'bool',
+  primary_key: ['opt', 'str'],
+  read_only: ['opt', 'bool'],
+  not_editable_because: ['opt', ['one', 'external', 'read_only', 'no_primary_key', 'viewer']],
 }
+
+export const SchemaOut = { tables: ['arr', SchemaTable] }
 
 // ============================================================ 10.4 ask ====
 
@@ -248,7 +277,13 @@ export const ClarifyIn = { clarification_id: 'int', option_id: 'str' }
 
 export const FeedbackIn = { rating: ['one', 'up', 'down'], comment: ['opt', 'str'] }
 
-export const ThreadOut = { id: 'int', title: 'str', updated_at: 'str' }
+/** STEP 5 (D10, gap 9): `connection_id` is the database the thread asks;
+ *  null for threads from before. */
+export const ThreadOut = { id: 'int', title: 'str', updated_at: 'str', connection_id: ['opt', 'int'] }
+
+/** The terminal event a turn ended with, as it was sent (STEP 5, D10 gap
+ *  10, types what step 3 already stores). */
+export const StoredOutcome = { event: 'str', data: ['map', 'any'] }
 
 /** One turn as typed, as understood, and the terminal event that was shown;
  *  never the SQL, which is not stored with a message at all. */
@@ -260,8 +295,9 @@ export const ThreadDetail = {
       id: 'int',
       question: 'str',
       resolved_question: ['nullable', 'str'],
-      answer: ['nullable', ['map', 'any']],
+      answer: ['nullable', StoredOutcome],
       created_at: 'str',
+      latency_ms: ['opt', 'int'], // STEP 5 (D10, gap 10): what `done` said
     },
   ],
 }
@@ -313,9 +349,22 @@ export const Seal = {
   truncated: 'bool',
 }
 
-/** STEP 3 (Q6): {excluded_rows, column} only, as §10.6 says. The cells to
- *  fill (table, key, value) are not carried; filling gaps is step 4b. */
-export const Incomplete = { excluded_rows: 'int', column: 'str' }
+/** STEP 5 (D10, gap 2): a cell showing the caller's own pending correction;
+ *  `row` indexes the rows it sits in. */
+export const PendingCell = { row: 'int', column: 'str' }
+
+/** {excluded_rows, column} as §10.6 says; `column` is in `table.column` form.
+ *  STEP 5 (D10, gap 1): `table`, `pk_column`, and `rows`, the excluded rows
+ *  themselves with their key, at most 100 of them while `excluded_rows`
+ *  stays the full count; `pending_cells` among those rows (gap 2). */
+export const Incomplete = {
+  excluded_rows: 'int',
+  column: 'str',
+  table: ['opt', 'str'],
+  pk_column: ['opt', 'str'],
+  rows: ['opt', ['arr', ['map', Scalar]]],
+  pending_cells: ['opt', ['arr', PendingCell]],
+}
 
 /** STEP 3 (Q5): the chart types the code has today (§4.2's donut, scatter
  *  and diverging bars are not built). */
@@ -344,6 +393,7 @@ export const AnswerEvent = {
   chart: ['opt', ChartOut],
   explanation: ['opt', 'str'],
   seal: Seal,
+  pending_cells: ['opt', ['arr', PendingCell]], // STEP 5 (D10, gap 2)
 }
 
 export const ErrorEvent = { code: 'str', message: 'str', retryable: 'bool' }
@@ -399,6 +449,15 @@ export const MergeItem = {
   member: { id: 'int', email: 'str' },
   state: ['one', 'open', 'merged', 'rejected', 'stale'],
   raised_at: 'str',
+  // STEP 5 (D10, gaps 7 and 8): the corrected cell and its database (all
+  // required on step 5), and the decision.
+  column: ['opt', 'str'],
+  pk_column: ['opt', 'str'],
+  pk_value: ['opt', 'str'],
+  connection_id: ['opt', 'int'],
+  connection_name: ['opt', 'str'],
+  reason: ['opt', 'str'],
+  decided_at: ['opt', 'str'],
 }
 
 export const ResolveIn = {

@@ -162,6 +162,16 @@ describe('live.js sends what §10 says', () => {
     else expect(init.headers.Authorization).toBe('Bearer mock-access-token')
   })
 
+  it('sends the destination beside the file for a preview (PROPOSED, gap 14)', async () => {
+    current = 'datasets.preview'
+    const destination = { mode: 'existing', connection_id: 1, table_name: 'q3_shipments' }
+    await live.datasets.preview(file(), destination)
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.body).toBeInstanceOf(FormData)
+    expect(JSON.parse(init.body.get('destination'))).toEqual(destination)
+    expect(check(contract.Destination, destination)).toEqual([])
+  })
+
   it('keeps only the two tokens from a sign-in', async () => {
     current = 'auth.verifyCode'
     await live.auth.verifyCode('garv@northwind.co', '246810')

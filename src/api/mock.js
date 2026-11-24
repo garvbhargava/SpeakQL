@@ -51,6 +51,16 @@ export const GRANTS = [
 
 export const ME = { person: PERSON, organisation: ORGANISATION, grants: GRANTS, persona: 'workbench' }
 
+// Sign-up (§3.4). Addresses the mock resolves, by path.
+export const SIGNUP = {
+  newOwner: 'priya@trellisfoods.io', // a company domain nobody has registered
+  joiner: 'dhruv@northwind.co', // a registered domain: member, pending approval
+  personal: 'priya@gmail.com', // free mail: a workspace of one
+  invited: 'kritant@gmail.com', // redeems INVITE_TOKEN
+  existing: 'garv@northwind.co', // already has an account
+}
+export const INVITE_TOKEN = 'mock-invitation-token-0123456789'
+
 export const SESSION = {
   access_token: 'mock-access-token',
   refresh_token: 'mock-refresh-token',
@@ -97,6 +107,9 @@ export const RESPONSES = {
     inferred_types: ['integer', 'integer'],
     suggested_name: 'q3_shipments',
     warnings: [],
+    row_count: 2,
+    created_object: 'northwind_dw.q3_shipments',
+    refused: null,
   },
   'datasets.upload': {
     dataset: { id: 1, file_name: 'q3_shipments.csv', connection_id: 1, table: 'q3_shipments' },
@@ -117,19 +130,47 @@ export const RESPONSES = {
         ],
         is_public: true,
         editable: true,
+        primary_key: 'region_id',
+        read_only: false,
+        not_editable_because: null,
+      },
+      {
+        name: 'shipments',
+        columns: [
+          { name: 'shipment_id', data_type: 'integer', description: null, is_public: true },
+          { name: 'units', data_type: 'integer', description: null, is_public: true },
+        ],
+        is_public: true,
+        editable: false,
+        primary_key: 'shipment_id',
+        read_only: true,
+        not_editable_because: 'read_only',
       },
     ],
   },
-  'ask.threads': [{ id: 5, title: 'Which region had the highest sales in Q4 2025?', updated_at: '2026-11-24T09:00:00+00:00' }],
+  'ask.threads': [
+    {
+      id: 5,
+      title: 'Which region had the highest sales in Q4 2025?',
+      updated_at: '2026-11-24T09:00:00+00:00',
+      connection_id: 1,
+    },
+  ],
   'ask.thread': {
-    thread: { id: 5, title: 'Which region had the highest sales in Q4 2025?', updated_at: '2026-11-24T09:00:00+00:00' },
+    thread: {
+      id: 5,
+      title: 'Which region had the highest sales in Q4 2025?',
+      updated_at: '2026-11-24T09:00:00+00:00',
+      connection_id: 1,
+    },
     messages: [
       {
         id: 11,
         question: 'Which region had the highest sales in Q4 2025?',
         resolved_question: null,
-        answer: null,
+        answer: { event: 'refusal', data: { reason: 'placeholder for a test', would_need: 'a table' } },
         created_at: '2026-11-24T09:00:00+00:00',
+        latency_ms: 870,
       },
     ],
   },
@@ -147,6 +188,13 @@ export const RESPONSES = {
       member: { id: 2, email: 'dhruv@northwind.co' },
       state: 'open',
       raised_at: '2026-11-24T09:00:00+00:00',
+      column: 'units',
+      pk_column: 'shipment_id',
+      pk_value: '84120',
+      connection_id: 1,
+      connection_name: 'northwind_dw',
+      reason: null,
+      decided_at: null,
     },
   ],
   'corrections.resolve': { state: 'merged', live_value: null },
@@ -386,6 +434,36 @@ export const STREAMS = {
     ]),
   ],
 
+  // STEP 5 (D10): an incomplete answer with its excluded rows and a pending
+  // cell of the caller's own.
+  gapsStep5: [
+    ...stages(...range(1, 12)),
+    ...finish([
+      'answer',
+      {
+        headline: '1,083',
+        rows: [{ total_units: 1083 }],
+        truncated: false,
+        incomplete: {
+          excluded_rows: 3,
+          column: 'shipments.units',
+          table: 'shipments',
+          pk_column: 'shipment_id',
+          rows: [
+            { shipment_id: 84117, shipped_on: '2025-03-19', carrier: 'Northbound', units: null },
+            { shipment_id: 84120, shipped_on: '2025-03-20', carrier: 'Coastal', units: 203 },
+            { shipment_id: 84122, shipped_on: '2025-03-21', carrier: 'Northbound', units: null },
+          ],
+          pending_cells: [{ row: 1, column: 'units' }],
+        },
+        chart: { chart: 'number', reason: 'one number' },
+        explanation: 'Six shipments in ISO week 12 of 2025 total 1,083 units, from shipments.units.',
+        seal: seal({ used_pending: true }),
+        pending_cells: [],
+      },
+    ]),
+  ],
+
   // A failure after the stream opened.
   failed: [
     ...stages(...range(1, 9), 12),
@@ -453,6 +531,8 @@ export function jsonResponse(body, status = 200, headers = {}) {
  */
 export function createMockFetch({ overrides = {}, chunks = 64 } = {}) {
   const calls = []
+  // Who /me describes: the seeded owner, or whoever signed up last.
+  let me = ME
 
   async function mockFetch(url, init = {}) {
     const method = (init.method || 'GET').toUpperCase()
@@ -467,6 +547,16 @@ export function createMockFetch({ overrides = {}, chunks = 64 } = {}) {
     if (overrides[key]) return overrides[key](call)
 
     switch (key) {
+      case 'POST /api/auth/signup':
+        return signupReply(body)
+      case 'POST /api/auth/verify': {
+        if (body?.code !== CODE)
+          return jsonResponse({ error: { code: 'wrong_code', message: 'That code is not right.' } }, 400)
+        const landed = landSignup(body)
+        if (landed.error) return landed.error
+        me = landed.me
+        return jsonResponse({ ...SESSION, person: me.person, organisation: me.organisation })
+      }
       case 'POST /api/auth/login/request-otp':
         return jsonResponse(RESPONSES['auth.requestCode'])
       case 'POST /api/auth/login/verify':
@@ -478,9 +568,14 @@ export function createMockFetch({ overrides = {}, chunks = 64 } = {}) {
       case 'POST /api/auth/logout':
         return jsonResponse(null, 204)
       case 'GET /api/auth/me':
-        return authorised(call) ?? jsonResponse(ME)
+        return authorised(call) ?? jsonResponse(me)
       case 'GET /api/connections':
-        return authorised(call) ?? jsonResponse(CONNECTIONS)
+        if (me.person.state === 'pending')
+          return jsonResponse(
+            { error: { code: 'forbidden', message: 'this account is waiting for the owner to approve it' } },
+            403,
+          )
+        return authorised(call) ?? jsonResponse(me === ME ? CONNECTIONS : [])
       case 'POST /api/ask':
         return authorised(call) ?? streamResponse(sse(streamFor(body.question)), { chunks })
       case 'GET /api/health':
@@ -498,6 +593,51 @@ export function createMockFetch({ overrides = {}, chunks = 64 } = {}) {
 
   mockFetch.calls = calls
   return mockFetch
+}
+
+/** POST /api/auth/signup (§3.4), by the address's path. */
+function signupReply(body) {
+  const email = body?.email
+  const refused = (code, message, status = 400) => jsonResponse({ error: { code, message } }, status)
+  if (body?.invite_token) {
+    if (body.invite_token !== INVITE_TOKEN || email !== SIGNUP.invited)
+      return refused('invalid_invitation', 'This invitation is not valid for that address.')
+    return jsonResponse({
+      first_user: false,
+      personal: null,
+      domain: 'northwind.co',
+      organisation: 'Northwind Group',
+      grants: [
+        { connection_id: 1, db_role: 'analyst' },
+        { connection_id: 2, db_role: 'viewer' },
+      ],
+    })
+  }
+  if (email === SIGNUP.existing) return refused('already_registered', 'this address already has an account; sign in instead')
+  if (email === SIGNUP.newOwner)
+    return jsonResponse({ first_user: true, personal: null, domain: 'trellisfoods.io', organisation: null, grants: null })
+  if (email === SIGNUP.personal)
+    return jsonResponse({ first_user: false, personal: true, domain: null, organisation: null, grants: null })
+  if (email === SIGNUP.joiner)
+    return jsonResponse({ first_user: false, personal: null, domain: 'northwind.co', organisation: 'Northwind Group', grants: null })
+  return refused('signup_refused', 'that address cannot sign up', 403)
+}
+
+/** POST /api/auth/verify (§3.4): who the code makes the person. */
+function landSignup(body) {
+  const refused = (code, message, status = 400) => ({ error: jsonResponse({ error: { code, message } }, status) })
+  const person = (over) => ({ id: 9, email: body.email, product_role: 'member', state: 'active', ...over })
+  const asMe = (p, organisation, persona = 'readout') => ({ me: { person: p, organisation, grants: [], persona } })
+  if (body.email === SIGNUP.newOwner) {
+    if (!body.role_choice) return refused('role_choice_required', 'say whether you are setting this organisation up or joining it')
+    if (body.role_choice === 'joining') return refused('nothing_to_join', 'there is no organisation to join')
+    return asMe(person({ product_role: 'owner' }), { id: 3, name: 'Trellisfoods', kind: 'company', domain: 'trellisfoods.io' }, 'workbench')
+  }
+  if (body.email === SIGNUP.personal)
+    return asMe(person({ product_role: 'owner' }), { id: 4, name: 'priya@gmail.com', kind: 'personal', domain: null }, 'workbench')
+  if (body.email === SIGNUP.joiner) return asMe(person({ state: 'pending' }), ORGANISATION)
+  if (body.email === SIGNUP.invited) return asMe(person(), ORGANISATION)
+  return refused('signup_refused', 'that address cannot sign up', 403)
 }
 
 function authorised(call) {

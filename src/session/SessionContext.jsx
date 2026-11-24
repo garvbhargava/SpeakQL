@@ -63,7 +63,9 @@ export function SessionProvider({ children }) {
     setLoading(true)
     try {
       const who = await api.auth.me()
-      const list = await api.connections.list()
+      // A pending member (§3.4: joined by domain, waiting for the owner's
+      // approval) may read /me and nothing else, so nothing else is asked.
+      const list = who.person.state === 'pending' ? [] : await api.connections.list()
       setMe(who)
       setConnections(list)
       setConnectionId((current) => (list.some((c) => c.id === current) ? current : (list[0]?.id ?? null)))
@@ -97,6 +99,7 @@ export function SessionProvider({ children }) {
       me,
       loading,
       signedIn: Boolean(me),
+      pending: me?.person?.state === 'pending',
       person: me?.person ?? null,
       organisation: me?.organisation ?? null,
       isOwner: me?.person?.product_role === 'owner',

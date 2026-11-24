@@ -89,7 +89,14 @@ export const connections = {
 }
 
 export const datasets = {
-  preview: (file) => post('/api/datasets/preview', form({ file })),
+  /** {columns, inferred_types, suggested_name, warnings}; PROPOSED (step 5,
+   *  gaps 13 and 14): with a destination, also the name it would create and
+   *  why it would be refused, before anything is created. */
+  preview: (file, destination = null) =>
+    post(
+      '/api/datasets/preview',
+      form(destination ? { file, destination: JSON.stringify(destination) } : { file }),
+    ),
   /** `destination` = {mode: 'new'|'existing', connection_id?, database_name?,
    *  table_name}, sent as a JSON string beside the file (§8.2). */
   upload: (file, destination) =>
