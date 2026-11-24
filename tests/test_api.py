@@ -579,7 +579,15 @@ def test_one_number_is_the_headline_and_missing_values_are_counted(client, asker
     answer = outcome(_ask(client, asker, "total amount of orders",
                           "SELECT SUM(amount) AS total FROM orders"))
     assert answer["headline"] == "220"
-    assert answer["incomplete"] == {"excluded_rows": 1, "column": "orders.amount"}
+    # D10, gap 1: the excluded rows themselves, key included, so the missing
+    # cell can be marked and filled.
+    assert answer["incomplete"] == {
+        "excluded_rows": 1, "column": "orders.amount", "table": "orders",
+        "pk_column": "order_id",
+        "rows": [{"order_id": 4, "region": "South", "amount": None}],
+        "pending_cells": [],
+    }
+    assert answer["pending_cells"] == [], "an owner has nothing pending"
 
 
 def test_a_complete_answer_carries_no_incomplete(client, asker):
@@ -658,11 +666,16 @@ def test_a_follow_up_lands_in_the_same_thread(client, asker):
         "total amount of orders by region", "and only the North"]
     assert body["messages"][1]["resolved_question"] != "and only the North"
     assert body["messages"][0]["answer"]["event"] == "answer"
+    # D10, gaps 9 and 10: the database the thread asks, and each turn's time.
+    assert body["thread"]["connection_id"] == asker["connection_id"]
+    assert body["messages"][0]["latency_ms"] == first["done"]["latency_ms"]
+    assert body["messages"][1]["latency_ms"] == second["done"]["latency_ms"]
     assert "SELECT" not in detail.text, "a thread never carries SQL"
 
     listed = client.get("/api/threads", headers=_auth(asker["token"])).json()
     assert listed[0]["id"] == thread_id
-    assert set(listed[0]) == {"id", "title", "updated_at"}
+    assert set(listed[0]) == {"id", "title", "updated_at", "connection_id"}
+    assert listed[0]["connection_id"] == asker["connection_id"]
 
 
 def test_stage_3_gives_every_period_its_dates(client, asker):
@@ -939,6 +952,10 @@ def test_the_schema_is_grouped_by_table(client, asker):
     assert [c["name"] for c in orders["columns"]] == ["order_id", "region", "amount"]
     assert orders["is_public"] is True
     assert orders["editable"] is True
+    # D10, gaps 4 and 5: the key every correction names, and why not, if not.
+    assert orders["primary_key"] == "order_id"
+    assert orders["read_only"] is False
+    assert orders["not_editable_because"] is None
 
 
 # ========================================================= corrections ======
@@ -959,6 +976,13 @@ def test_a_read_only_table_refuses_corrections(client, asker):
     error = refused.json()["error"]
     assert error["layer"] == 4
     assert error["rule"] == "the owner has marked that table read-only"
+
+    # D10, gap 5: the schema says why, apart from "no key" and "viewer".
+    orders = client.get(f"/api/schema/{asker['connection_id']}",
+                        headers=headers).json()["tables"][0]
+    assert (orders["editable"], orders["read_only"], orders["not_editable_because"]) == \
+        (False, True, "read_only")
+    assert orders["primary_key"] == "order_id"
 
     reopened = client.post("/api/org/tables/readonly", headers=headers, json={
         "connection_id": asker["connection_id"], "table": "orders", "read_only": False})

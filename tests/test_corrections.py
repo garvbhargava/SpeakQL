@@ -348,6 +348,22 @@ def test_the_member_sees_their_own_pending_value_and_nobody_else_does(stack, peo
     assert owner["seal"]["used_pending"] is False
 
 
+def test_the_members_answer_marks_their_own_pending_cell(stack, people):
+    """D10, gap 2: where a row carries the key and the corrected column, the
+    cell holding the member's pending value is named. The owner's is not."""
+    stack.generator.sql = (
+        f"SELECT shipment_id, units FROM public.shipments WHERE shipment_id = {SHIPMENT}")
+    body = {"question": f"Units on shipment {SHIPMENT}, by shipment",
+            "connection_id": people["ids"]["connection"], "persona": "workbench"}
+
+    member = outcome(stack.post("/api/ask", headers=_auth(people, "member"), json=body))
+    owner = outcome(stack.post("/api/ask", headers=_auth(people, "owner"), json=body))
+
+    assert member["rows"] == [{"shipment_id": SHIPMENT, "units": 777}], member
+    assert member["pending_cells"] == [{"row": 0, "column": "units"}]
+    assert owner["pending_cells"] == []
+
+
 def test_approving_the_merge_writes_the_real_table(stack, people):
     from app.main import app  # noqa: PLC0415
 
@@ -356,6 +372,12 @@ def test_approving_the_merge_writes_the_real_table(stack, people):
     item = open_merges[0]
     assert item["row_key"] == f"shipment_id={SHIPMENT}"
     assert (item["proposed"], item["live"]) == ("777", "4242")
+    # D10, gap 7: the cell and its database, as fields.
+    assert (item["column"], item["pk_column"], item["pk_value"]) == \
+        ("units", "shipment_id", str(SHIPMENT))
+    assert item["connection_id"] == people["ids"]["connection"]
+    assert item["connection_name"]
+    assert (item["reason"], item["decided_at"]) == (None, None), "still open"
 
     decided = _resolve(stack, people, item["id"], "approve")
     assert decided.status_code == 200, decided.text
@@ -408,6 +430,23 @@ def test_apply_anyway_decides_a_stale_request_against_the_live_value(stack, peop
     open_one = _open_merges(stack, people)[0]
     assert _resolve(stack, people, open_one["id"], "apply_anyway").status_code == 400
     assert _resolve(stack, people, open_one["id"], "reject").json()["state"] == "rejected"
+
+
+def test_a_rejection_tells_the_member_why_and_when(stack, people):
+    """D10, gap 8 (§7.4 step 5): the member's own list carries the reason
+    and the time of the decision."""
+    _correct(stack, people, "member", "557")
+    open_one = _open_merges(stack, people)[0]
+    rejected = stack.post(f"/api/merges/{open_one['id']}/resolve",
+                          headers=_auth(people, "owner"),
+                          json={"decision": "reject", "reason": "the manifest says 555"})
+    assert rejected.json()["state"] == "rejected"
+
+    mine = stack.get("/api/merges", headers=_auth(people, "member")).json()
+    item = next(m for m in mine if m["id"] == open_one["id"])
+    assert item["state"] == "rejected"
+    assert item["reason"] == "the manifest says 555"
+    assert item["decided_at"] is not None
 
 
 # ================================================================= undo =====

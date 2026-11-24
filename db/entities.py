@@ -242,6 +242,7 @@ class MergeRequest(Base):
     state: Mapped[str] = mapped_column(Text, nullable=False, default="open")
     created_at: Mapped[dt.datetime] = _now()
     decided_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[Optional[str]] = mapped_column(Text)   # why it was rejected (D10)
 
     edit: Mapped[MemberEdit] = relationship()
 
@@ -265,6 +266,9 @@ class Thread(Base):
     id: Mapped[int] = _pk()
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    # The database the thread asks (D10); NULL for threads from before.
+    connection_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("connections.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = _now()
     updated_at: Mapped[dt.datetime] = _now()
 
@@ -282,6 +286,7 @@ class Message(Base):
     resolved_question: Mapped[Optional[str]] = mapped_column(Text)
     # The terminal event the person was shown: {"event": ..., "data": ...}.
     answer: Mapped[Optional[dict]] = mapped_column(JSONColumn)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer)   # done.latency_ms (D10)
     created_at: Mapped[dt.datetime] = _now()
 
 

@@ -64,7 +64,7 @@ from core.schema_retriever import (
     Column, LexicalRetriever, complete_join_paths, context_for, top_similarity,
 )
 from core.sql_generator import GemmaGenerator
-from core.validator import Permitted, null_companion, validate
+from core.validator import Permitted, null_companion, null_rows, validate
 from db.edits_engine import overlay_table_for
 from db.entities import (
     Clarification, Connection, EditableTable, MemberEdit, MergeRequest, Message,
@@ -75,6 +75,14 @@ from logs import audit_log, query_log
 from logs.query_log import Outcome
 
 log = logging.getLogger("speakql.ask")
+
+# A member's pending cells are those of their requests in these states: they
+# are laid over their answers, and marked in them (section 7.3).
+PENDING_STATES = ("open",)
+
+# How many of an incomplete answer's excluded rows are sent (D10, gap 1);
+# `excluded_rows` is always the full count.
+INCOMPLETE_ROWS_SHOWN = 100
 
 router_api = APIRouter(prefix="/api", tags=["ask"])
 
@@ -126,7 +134,11 @@ def ask(body: schemas.AskIn, request: Request, principal: PrincipalDep,
     # Written and committed here, before the stream, so that `done` always
     # has a message to name -- whatever happens after.
     thread = (session.get(Thread, body.thread_id) if body.thread_id is not None
-              else Thread(person_id=principal.person_id, title=body.question[:120]))
+              else Thread(person_id=principal.person_id, title=body.question[:120],
+                          connection_id=granted.connection.id))
+    if thread.connection_id is None:
+        # A thread from before this was recorded takes it from its next turn.
+        thread.connection_id = granted.connection.id
     if thread.id is None:
         session.add(thread)
         session.flush()
@@ -510,8 +522,9 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
 
     entry.row_count = result.row_count
     entry.used_pending = bool(result.overlay_tables)
-    incomplete = _incomplete(read_engine, engines, connection, final_sql,
-                             permitted, overlays, settings)
+    pending = _pending_cells(session, principal, connection) if overlays else {}
+    incomplete = _incomplete(session, read_engine, engines, connection, final_sql,
+                             permitted, overlays, settings, pending)
 
     # -- 10. chart ------------------------------------------------------------
     yield _stage(10)
@@ -536,6 +549,7 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
         incomplete=incomplete,
         chart=schemas.ChartOut(**chart.as_dict()),
         explanation=explanation.text,
+        pending_cells=_mark_pending(result.columns, result.rows, pending),
         seal=schemas.Seal(
             route="local" if local else "fallback",
             # Gemma gives no comparable score: null on a fallback (§5.3).
@@ -623,6 +637,7 @@ def _record(session, run: _Run) -> None:
     if message is not None:
         message.resolved_question = run.entry.resolved_question
         message.answer = {"event": name, "data": payload.model_dump(mode="json")}
+        message.latency_ms = run.entry.latency_ms      # what `done` says (D10)
         thread = session.get(Thread, message.thread_id)
         if thread is not None:
             thread.updated_at = dt.datetime.now(dt.timezone.utc)
@@ -669,8 +684,9 @@ _NOTHING_RELEVANT = schemas.RefusalEvent(
                 "column description that names it"))
 
 
-def _incomplete(read_engine, engines, connection, final_sql: str,
-                permitted: Permitted, overlays, settings) -> schemas.Incomplete | None:
+def _incomplete(session, read_engine, engines, connection, final_sql: str,
+                permitted: Permitted, overlays, settings,
+                pending: dict) -> schemas.Incomplete | None:
     """How many rows an aggregate left out because its column was empty
     (§4.4 "Incomplete"). The companion statement is built from the answer's
     own statement, validated like any other, and run under the same role,
@@ -694,7 +710,95 @@ def _incomplete(read_engine, engines, connection, final_sql: str,
     excluded = int(counted.rows[0][0] or 0) if counted.rows else 0
     if excluded <= 0:
         return None
-    return schemas.Incomplete(excluded_rows=excluded, column=column)
+    table, key, rows, cells = _excluded_rows(session, read_engine, engines, connection,
+                                             final_sql, column, permitted, overlays,
+                                             pending)
+    return schemas.Incomplete(excluded_rows=excluded, column=column, table=table,
+                              pk_column=key, rows=rows, pending_cells=cells)
+
+
+def _excluded_rows(session, read_engine, engines, connection, final_sql: str,
+                   label: str, permitted: Permitted, overlays, pending: dict):
+    """The rows behind the count, themselves, so each missing cell can be
+    marked and take a value (section 4.4, 7.1; D10, gap 1): every column of the
+    aggregated table the caller may see, key included, in key order, at most
+    INCOMPLETE_ROWS_SHOWN. Validated and run like any other statement, under
+    the same role and overlay. If anything about it fails, the count stands
+    without the rows."""
+    table, dot, _ = label.partition(".")
+    if not dot or not table:
+        return None, None, [], []          # the column's table cannot be told
+    names = [c for (c,) in session.execute(
+        select(SchemaColumn.column_name).where(
+            SchemaColumn.connection_id == connection.id,
+            SchemaColumn.schema_name == "public",
+            SchemaColumn.table_name == table,
+        ).order_by(SchemaColumn.id))]
+    if permitted.public_only:
+        names = [c for c in names if f"public.{table}.{c}" in permitted.public_columns]
+    keyed = session.scalar(select(EditableTable).where(
+        EditableTable.connection_id == connection.id,
+        EditableTable.schema_name == "public",
+        EditableTable.table_name == table))
+    key = keyed.pk_column if keyed is not None and keyed.pk_column in names else None
+    statement = null_rows(final_sql, names, key, INCOMPLETE_ROWS_SHOWN) if names else None
+    if statement is None or not validate(statement, permitted).allowed:
+        return table, key, [], []
+    try:
+        found = executor.execute(
+            read_engine, statement, permitted, max_rows=INCOMPLETE_ROWS_SHOWN,
+            expected_database=engines.tenants.expected_database(connection),
+            overlays=overlays,
+        )
+    except Exception as exc:  # noqa: BLE001 - the count stands without them
+        log.info("incomplete rows skipped: %s", type(exc).__name__)
+        return table, key, [], []
+    return (table, key, _rows(found.columns, found.rows),
+            _mark_pending(found.columns, found.rows, pending))
+
+
+def _pending_cells(session, principal, connection) -> dict[str, tuple[str, frozenset]]:
+    """The caller's own pending cells on this connection, per table: the
+    table's key column, and each (key value, column) with a pending value.
+    The same requests the overlay is built from (PENDING_STATES)."""
+    if principal.is_owner or connection.kind != "internal":
+        return {}
+    cells: dict[str, tuple[str, set]] = {}
+    for table, key, value, column in session.execute(
+        select(MemberEdit.table_name, MemberEdit.pk_column, MemberEdit.pk_value,
+               MemberEdit.column_name)
+        .join(MergeRequest, MergeRequest.member_edit_id == MemberEdit.id)
+        .where(MemberEdit.person_id == principal.person_id,
+               MemberEdit.connection_id == connection.id,
+               MemberEdit.schema_name == "public",
+               MergeRequest.state.in_(PENDING_STATES))
+    ):
+        cells.setdefault(table.lower(), (key, set()))[1].add((str(value), column))
+    return {t: (k, frozenset(c)) for t, (k, c) in cells.items()}
+
+
+def _mark_pending(columns: list[str], rows: list[tuple],
+                  pending: dict) -> list[schemas.PendingCell]:
+    """Which shown cells hold the caller's own pending value (D10, gap 2).
+
+    A cell can be named only where its row carries the table's key and the
+    corrected column by name. Inside an aggregate a pending value cannot be
+    traced to one cell; seal.used_pending says it counted."""
+    keys = _keys(columns)
+    marked: list[schemas.PendingCell] = []
+    for key_column, cells in pending.values():
+        if key_column not in columns:
+            continue
+        at = columns.index(key_column)
+        corrected = {column for _, column in cells}
+        for position, name in enumerate(columns):
+            if (name not in corrected or name == key_column
+                    or columns.index(name) != position):
+                continue
+            for index, row in enumerate(rows):
+                if (str(row[at]), name) in cells:
+                    marked.append(schemas.PendingCell(row=index, column=keys[position]))
+    return marked
 
 
 def _headline(columns: list[str], rows: list[tuple]) -> str:
@@ -717,12 +821,18 @@ def _headline(columns: list[str], rows: list[tuple]) -> str:
 def _rows(columns: list[str], rows: list[tuple]) -> list[dict[str, Any]]:
     """Rows as objects keyed by column name. A name that repeats (two `name`
     columns from a join) is numbered rather than overwritten."""
+    keys = _keys(columns)
+    return [{k: schemas.plain(v) for k, v in zip(keys, row)} for row in rows]
+
+
+def _keys(columns: list[str]) -> list[str]:
+    """The keys of `rows`: a column name, or name_2 for its second use."""
     keys: list[str] = []
     seen: dict[str, int] = {}
     for name in columns:
         seen[name] = seen.get(name, 0) + 1
         keys.append(name if seen[name] == 1 else f"{name}_{seen[name]}")
-    return [{k: schemas.plain(v) for k, v in zip(keys, row)} for row in rows]
+    return keys
 
 
 def _retrieve(retriever, question: str, columns: list[Column]):
@@ -758,7 +868,7 @@ def _member_overlays(session, principal, connection) -> dict[str, OverlaySpec]:
             MemberEdit.person_id == principal.person_id,
             MemberEdit.connection_id == connection.id,
             MemberEdit.schema_name == "public",
-            MergeRequest.state == "open",
+            MergeRequest.state.in_(PENDING_STATES),
         )
     ).all()
     if not pending:

@@ -196,6 +196,7 @@ def reject(meta: Session, merge: MergeRequest, *, decided_by: int, org_id: int,
     merge.state = "rejected"
     merge.decided_by = decided_by
     merge.decided_at = dt.datetime.now(dt.timezone.utc)
+    merge.reason = reason        # shown to the member (D10, gap 8)
     meta.flush()
 
     audit_log.write(meta, action=audit_log.Action.MERGE_REJECTED,

@@ -175,6 +175,8 @@ CREATE TABLE IF NOT EXISTS merge_requests (
 
 CREATE INDEX IF NOT EXISTS merge_requests_open_idx ON merge_requests (state)
     WHERE state = 'open';
+-- Why a request was rejected, shown to the member (D10, gap 8; §7.4 step 5).
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS reason TEXT NULL;
 
 -- ------------------------------------------------------ uploaded_datasets ----
 CREATE TABLE IF NOT EXISTS uploaded_datasets (
@@ -198,6 +200,10 @@ CREATE TABLE IF NOT EXISTS threads (
 
 -- §11.1: a thread list is ordered by its last turn, not its first.
 ALTER TABLE threads ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+-- The database the thread asks, so a past thread can continue (D10, gap 9).
+-- NULL for threads started before it was recorded.
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS connection_id BIGINT NULL
+    REFERENCES connections (id) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS messages (
     id          BIGSERIAL PRIMARY KEY,
@@ -214,6 +220,8 @@ CREATE TABLE IF NOT EXISTS messages (
 -- reach it.
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS resolved_question TEXT NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS answer JSONB NULL;
+-- The turn's end-to-end time, as `done.latency_ms` said (D10, gap 10).
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS latency_ms INTEGER NULL;
 
 CREATE TABLE IF NOT EXISTS clarifications (
     id          BIGSERIAL PRIMARY KEY,

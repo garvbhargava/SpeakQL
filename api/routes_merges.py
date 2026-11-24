@@ -255,14 +255,14 @@ def list_merges(principal: PrincipalDep, session: SessionDep,
     out: list[schemas.MergeItem] = []
     for request_row, edit, person in session.execute(query).all():
         live = None
+        connection = session.get(Connection, edit.connection_id)
         if request_row.state in ("open", "stale"):
-            connection = session.get(Connection, edit.connection_id)
             try:
                 live = merge_core.read_current_value(
                     engines.tenants.read(connection), edit)
             except Exception:  # noqa: BLE001 - a listing must not fail on one row
                 live = None
-        out.append(_merge_item(request_row, edit, person, live))
+        out.append(_merge_item(request_row, edit, person, live, connection))
     return out
 
 
@@ -467,7 +467,7 @@ def _as_member_edit(edit: EditRequest) -> MemberEdit:
 
 
 def _merge_item(request_row: MergeRequest, edit: MemberEdit, person: Person | None,
-                live: str | None) -> schemas.MergeItem:
+                live: str | None, connection: Connection | None) -> schemas.MergeItem:
     return schemas.MergeItem(
         id=request_row.id,
         table=(edit.table_name if edit.schema_name == "public"
@@ -481,6 +481,14 @@ def _merge_item(request_row: MergeRequest, edit: MemberEdit, person: Person | No
                                  email=person.email if person else ""),
         state=request_row.state,  # type: ignore[arg-type]
         raised_at=request_row.created_at,
+        # D10, gaps 7 and 8: which cell, in which database, and the decision.
+        column=edit.column_name,
+        pk_column=edit.pk_column,
+        pk_value=edit.pk_value,
+        connection_id=edit.connection_id,
+        connection_name=connection.name if connection else "",
+        reason=request_row.reason,
+        decided_at=request_row.decided_at,
     )
 
 
