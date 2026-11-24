@@ -211,25 +211,63 @@ CREATE INDEX IF NOT EXISTS orders_date_idx     ON orders (order_date);
 CREATE INDEX IF NOT EXISTS shipments_date_idx  ON shipments (shipped_on);
 
 -- ------------------------------------------------------------ privileges ----
--- This block is the point of the file. tests/test_privileges.py asserts every
--- line of it against the running database. Each grant names ALL TABLES, so it
--- reaches the tables added in v6.1 exactly as it reaches the first six; the
--- per-column grants of §9.2 replace this policy in a later step.
+-- This block is the point of the file: §9.2, role by role.
+-- tests/test_privileges.py asserts it against the running database (§9.4).
+-- It changes no row, so running it again brings an existing warehouse's
+-- grants up to date without reseeding it (scripts/bootstrap.sh --no-seed).
+-- One transaction, so a re-run never leaves a role half-granted.
 
--- speakql_ro: read the warehouse, write nothing, anywhere.
+BEGIN;
+
+-- speakql_ro: read the warehouse, write nothing, anywhere. Revoked first,
+-- like speakql_write below, so a re-run leaves exactly what this file says.
 GRANT CONNECT ON DATABASE :"dbname" TO speakql_ro;
+REVOKE ALL ON SCHEMA public FROM speakql_ro;
 GRANT USAGE   ON SCHEMA public TO speakql_ro;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM speakql_ro;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON ALL TABLES IN SCHEMA member_edits FROM speakql_ro;
 GRANT SELECT  ON ALL TABLES IN SCHEMA public TO speakql_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO speakql_ro;
+-- tables an upload creates are readable by the read path (§9.1)
+ALTER DEFAULT PRIVILEGES FOR ROLE speakql_upload_ddl IN SCHEMA public
+    GRANT SELECT ON TABLES TO speakql_ro;
 
--- speakql_write: the edit path, and nothing else. UPDATE and INSERT only, and
--- only on tables the owner marked editable -- which the edit validator
--- enforces per statement. The grant is the floor, not the rule.
+-- speakql_write: the edit path, and nothing else (§9.2). SELECT on every
+-- table, and UPDATE on every column except the key of each table that has a
+-- primary key: one cell of one row is all a correction ever writes. No
+-- INSERT, DELETE, TRUNCATE or DDL; a table without a key gets no UPDATE.
+-- Which tables are open to corrections is the owner's choice, enforced by the
+-- edit validator per statement; the grant is the floor, not the rule.
 GRANT CONNECT ON DATABASE :"dbname" TO speakql_write;
 GRANT USAGE   ON SCHEMA public TO speakql_write;
-GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO speakql_write;
--- never DELETE, never TRUNCATE, never DDL
-REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM speakql_write;
+-- Revoking at the table also revokes every column grant, so what follows is
+-- exactly what this file says, whatever an earlier version granted.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM speakql_write;
+REVOKE CREATE ON SCHEMA public FROM speakql_write;
+REVOKE ALL ON SCHEMA member_edits FROM speakql_write;
+REVOKE ALL ON ALL TABLES IN SCHEMA member_edits FROM speakql_write;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO speakql_write;
+DO $$
+DECLARE
+    keyed RECORD;
+BEGIN
+    FOR keyed IN
+        SELECT c.oid::regclass AS table_name,
+               string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum) AS columns
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+        JOIN pg_constraint pk ON pk.conrelid = c.oid AND pk.contype = 'p'
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+                           AND NOT a.attisdropped AND NOT a.attnum = ANY (pk.conkey)
+        WHERE c.relkind IN ('r', 'p')
+        GROUP BY c.oid
+    LOOP
+        EXECUTE format('GRANT UPDATE (%s) ON %s TO speakql_write',
+                       keyed.columns, keyed.table_name);
+    END LOOP;
+END
+$$;
 
 -- speakql_edits_rw: owns the overlay tables and holds NOTHING on public.
 -- This is the assertion that protects the warehouse.
@@ -238,15 +276,21 @@ GRANT USAGE, CREATE ON SCHEMA member_edits TO speakql_edits_rw;
 REVOKE ALL ON SCHEMA public FROM speakql_edits_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM speakql_edits_rw;
 
--- The read role may look up names in member_edits. It gains SELECT on each
--- overlay table only when edits_rw -- that table's owner -- grants it, and the
--- executor applies only the caller's own overlay. A statement naming
--- member_edits directly is refused by the validator before it gets here.
+-- The read role may look up names in member_edits, and reads the overlay
+-- tables edits_rw creates there (§9.1); the executor applies only the
+-- caller's own. A statement naming member_edits directly is refused by the
+-- validator before it gets here.
 GRANT USAGE ON SCHEMA member_edits TO speakql_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE speakql_edits_rw IN SCHEMA member_edits
+    GRANT SELECT ON TABLES TO speakql_ro;
 
--- speakql_upload_ddl: nothing here. It works only inside speakql_uploads.
-REVOKE ALL ON DATABASE :"dbname" FROM speakql_upload_ddl;
+-- speakql_upload_ddl: may create a table in public, for an upload into this
+-- database (§8.2, §9.2). It owns what it creates and nothing else here.
+GRANT CONNECT ON DATABASE :"dbname" TO speakql_upload_ddl;
+GRANT USAGE, CREATE ON SCHEMA public TO speakql_upload_ddl;
 
--- Nobody gets the public schema's default CREATE right.
+-- Nobody else gets the public schema's CREATE right, or the database.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON DATABASE :"dbname" FROM PUBLIC;
+
+COMMIT;

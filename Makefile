@@ -3,7 +3,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up up-local down logs bootstrap reindex pull-model test \
+.PHONY: help up up-local down logs bootstrap bootstrap-no-seed reindex pull-model test \
         test-privileges data train-retriever train-generator evaluate models \
         fmt clean
 
@@ -31,6 +31,12 @@ bootstrap:  ## create databases, roles, warehouses and the demo seed
 	@# A one-off container: the only place the owner's credentials exist at
 	@# runtime. The long-running api container is never given them.
 	$(COMPOSE) run --rm bootstrap
+
+bootstrap-no-seed:  ## roles, grants, template and schema on an existing stack; rows untouched
+	@# Brings a running database up to date without reseeding its warehouses
+	@# (decision D8): every step of bootstrap except the seed and the demo
+	@# organisations. The read-only check of the seed guarantees still runs.
+	$(COMPOSE) run --rm bootstrap bash scripts/bootstrap.sh --no-seed
 
 reindex:  ## rebuild one database's registry and index: make reindex DB=<id | name@domain>
 	@# Replaces the old reindex API route (§13.4). Runs in the api container,
@@ -69,7 +75,7 @@ demo:  ## ask the running stack the demo questions, end to end
 test:  ## the whole suite
 	$(COMPOSE) exec -T api pytest
 
-test-privileges:  ## the six privilege assertions (§17) -- the ones that matter
+test-privileges:  ## the seven privilege assertions (§9.4) -- the ones that matter
 	$(COMPOSE) exec -T api pytest tests/test_privileges.py -v
 
 clean:  ## stop and DELETE the database volume

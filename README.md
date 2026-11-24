@@ -680,17 +680,21 @@ SQLite):
 
 ### The privilege assertions
 
+The seven of §9.4, in `tests/test_privileges.py`. Each asks what a role can
+actually use (`has_table_privilege`, `has_column_privilege`), and where a
+refusal can be shown it is also tried for real, inside a transaction that is
+rolled back.
+
 | # | Assertion |
 |---|---|
-| 1 | The read role can actually read the warehouse |
-| 2 | The read role holds no `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` on **any** table |
-| 3 | Read transactions are read-only at the server, not merely by convention |
-| 4 | The write role cannot `DELETE` or `TRUNCATE` — a correction never removes |
-| 5 | The overlay role holds **nothing** on `public` |
-| 6 | No runtime role — `speakql_app` included — can create a database or a role, or bypass row security |
-| + | The two tenants' warehouses give different answers to the same query |
-| + | No warehouse role can log in to `speakql_meta` |
-| + | `speakql_app` cannot connect to or read a warehouse |
+| 1 | `speakql_ro` reads every hosted `public` schema and cannot write to any table anywhere; its transactions are read-only at the server, with no client option |
+| 2 | `speakql_write` can update a non-key column of a table with a primary key, and nothing else: no key column, no table without a key, no `INSERT`/`DELETE`/`TRUNCATE` |
+| 3 | `speakql_edits_rw` writes its overlay tables, holds **nothing** on `public`, and is a member of no other role |
+| 4 | The API environment holds no bootstrap credentials; no runtime role can create a role; only `speakql_upload_ddl` can create a database |
+| 5 | `speakql_app` cannot read any hosted database, and no hosted-database role can log in to `speakql_meta` |
+| 6 | Every registered external account still holds no write privilege — the same check registration runs (`db/privileges.py`) |
+| 7 | The two tenants' warehouses give different answers to the same query |
+| + | A copy of `speakql_template` starts with the hosted schemas, grants and default privileges (§9.1) |
 
 **Two tenants, on purpose.** `bootstrap.sh` creates `northwind_dw` *and*
 `harbor_dw` — isolation cannot be tested against one database, and Harbor's

@@ -34,6 +34,7 @@ from db.crypto import seal
 from db.entities import AccessGrant, Connection, EditableTable, SchemaColumn
 from db.host_guard import check_host, external_url, pin
 from db.introspect import introspect
+from db.privileges import account_can_write
 from db.tenant_engine import ConnectionUnavailable
 from logs import audit_log
 
@@ -141,37 +142,12 @@ def register(body: schemas.RegisterConnection, principal: OwnerDep,
                 check="query", passed=True, detail="SELECT 1 returned",
             ))
 
-            # Checking role_table_grants alone is the mistake: it lists only
-            # DIRECT grants, so a superuser shows none, and neither does an
-            # account that inherits write access through a role it belongs to.
-            # has_table_privilege resolves inheritance; the role flags catch
-            # the accounts that bypass table privileges entirely.
-            elevated = conn.execute(text(
-                "SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb "
-                "FROM pg_roles WHERE rolname = current_user"
-            )).scalar_one_or_none()
-
-            writable = conn.execute(text(
-                "SELECT count(*) FROM information_schema.tables t "
-                "WHERE t.table_schema NOT IN ('pg_catalog','information_schema') "
-                "AND t.table_type = 'BASE TABLE' AND ("
-                "  has_table_privilege(current_user, "
-                "    quote_ident(t.table_schema)||'.'||quote_ident(t.table_name), 'INSERT') OR "
-                "  has_table_privilege(current_user, "
-                "    quote_ident(t.table_schema)||'.'||quote_ident(t.table_name), 'UPDATE') OR "
-                "  has_table_privilege(current_user, "
-                "    quote_ident(t.table_schema)||'.'||quote_ident(t.table_name), 'DELETE') OR "
-                "  has_table_privilege(current_user, "
-                "    quote_ident(t.table_schema)||'.'||quote_ident(t.table_name), 'TRUNCATE'))"
-            )).scalar_one()
-
-            if elevated or writable:
-                detail = (
-                    "this account is a superuser or can manage roles"
-                    if elevated else
-                    f"this account can write to {writable} table"
-                    f"{'s' if writable != 1 else ''}"
-                )
+            # The same check §9.4 assertion 6 repeats for every registered
+            # account (db/privileges.py): no INSERT, UPDATE, DELETE or DDL,
+            # whether granted on a table, on some of its columns, or through
+            # a role the account belongs to.
+            detail = account_can_write(conn)
+            if detail:
                 checks.append(schemas.ConnectionCheck(
                     check="privileges", passed=False, detail=detail,
                 ))
