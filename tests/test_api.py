@@ -12,7 +12,9 @@ answers in the §10 shapes.
 
 from __future__ import annotations
 
+import datetime as dt
 import os
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -588,6 +590,27 @@ def test_one_number_is_the_headline_and_missing_values_are_counted(client, asker
         "pending_cells": [],
     }
     assert answer["pending_cells"] == [], "an owner has nothing pending"
+
+
+@pytest.mark.parametrize("columns, rows, headline", [
+    (["total"], [(Decimal("566940.00"),)], "566,940.00"),      # the scale the database gave
+    (["units"], [(1083,)], "1,083"),                            # an integer stays whole
+    (["region_name", "total_sales"], [("West", Decimal("482140.00"))], "West, 482,140.00"),
+    (["total_sales", "region_name"], [(Decimal("482140.00"), "West")], "West, 482,140.00"),
+    (["carrier", "units"], [("Coastal", 59891)], "Coastal, 59,891"),
+    (["share"], [(0.5,)], "0.50"),                              # a float: two places
+    (["total"], [(None,)], "no value"),
+    (["shipped"], [(True,)], "yes"),
+    (["region_name", "total_sales"], [("West", None)], "1 row"),          # no number to show
+    (["month", "total"], [(dt.datetime(2025, 6, 1), Decimal("691965.72"))], "1 row"),
+    (["month", "margin"], [(12, Decimal("0.999"))], "1 row"),              # two numbers
+    (["region_name"], [("North",), ("South",)], "2 rows"),
+], ids=lambda value: str(value)[:30])
+def test_the_headline_reads_as_decision_d11(columns, rows, headline):
+    """D11: one value is that value; one row of one label and one number is
+    "label, number" (§11.4: "West, 482,140.00"); otherwise the row count."""
+    from api.routes_ask import _headline  # noqa: PLC0415
+    assert _headline(columns, rows) == headline
 
 
 def test_a_complete_answer_carries_no_incomplete(client, asker):

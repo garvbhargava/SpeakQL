@@ -32,6 +32,7 @@ written, on the way out.
 from __future__ import annotations
 
 import datetime as dt
+import decimal
 import json
 import logging
 from dataclasses import dataclass, field
@@ -802,20 +803,45 @@ def _mark_pending(columns: list[str], rows: list[tuple],
 
 
 def _headline(columns: list[str], rows: list[tuple]) -> str:
-    """The single value when the answer is one, otherwise how many rows."""
+    """What the answer says first (decision D11).
+
+    One value: that value. One row of one label and one number, in either
+    order: "label, number" -- "West, 482,140.00". Anything else: how many
+    rows. Numbers keep the scale the database gave them (_figure).
+    """
     if len(rows) == 1 and len(columns) == 1:
         value = rows[0][0]
         if value is None:
             return "no value"
-        plain = schemas.plain(value)
-        if isinstance(plain, bool):
-            return "yes" if plain else "no"
-        if isinstance(plain, int):
-            return f"{plain:,}"
-        if isinstance(plain, float):
-            return f"{plain:,.2f}"
-        return str(plain)
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if _is_number(value):
+            return _figure(value)
+        return str(schemas.plain(value))
+    if len(rows) == 1 and len(columns) == 2:
+        first, second = rows[0]
+        for label, number in ((first, second), (second, first)):
+            if isinstance(label, str) and label.strip() and _is_number(number):
+                return f"{label.strip()}, {_figure(number)}"
     return f"{len(rows):,} row{'s' if len(rows) != 1 else ''}"
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float, decimal.Decimal)) and not isinstance(value, bool)
+
+
+def _figure(value) -> str:
+    """A number as the headline shows it (D11): an integer whole ("1,083"),
+    a database decimal at the scale the database gave it ("566,940.00"), a
+    float to two places."""
+    if isinstance(value, decimal.Decimal):
+        if not value.is_finite():
+            return str(value)
+        places = max(0, -value.as_tuple().exponent)
+        return f"{value:,.{places}f}"
+    if isinstance(value, float):
+        return f"{value:,.2f}"
+    return f"{value:,}"
 
 
 def _rows(columns: list[str], rows: list[tuple]) -> list[dict[str, Any]]:
