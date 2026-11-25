@@ -35,7 +35,7 @@ from app.rbac import Action, Denied, require, resolve_connection
 from core import merge as merge_core
 from core.edit_validator import (
     EditContext, EditRequest, _safe_identifier, assert_single_row,
-    compose_update, validate_edit,
+    compose_conditional_update, compose_update, validate_edit,
 )
 from db.edits_engine import sync_rows
 from db.entities import (
@@ -201,11 +201,13 @@ def undo(body: schemas.UndoIn, request: Request, principal: PrincipalDep,
         )
         _validate(session, granted, principal, edit, entry)
 
-        statement, params = compose_update(edit)
-        entry.generated_sql = statement
-        live = _lock_and_read(write_engine, edit, statement, params,
-                              expected=original.after_value)
-        if live is not _WRITTEN:
+        # §7.2 step 5: back to the before value only if the cell still holds
+        # what the correction wrote -- the check and the write in one
+        # statement, the same check a merge uses (§7.4).
+        entry.generated_sql, _ = compose_conditional_update(edit, original.after_value)
+        read_engine = engines.tenants.read(connection)
+        if not merge_core.write_if_unchanged(write_engine, edit, original.after_value):
+            live = merge_core.read_current_value(read_engine, _as_member_edit(edit))
             entry.outcome, entry.refused_by = Outcome.BLOCKED, "the cell moved"
             raise ApiError(
                 status.HTTP_409_CONFLICT,
@@ -214,7 +216,7 @@ def undo(body: schemas.UndoIn, request: Request, principal: PrincipalDep,
                 code="moved", live_value=live,
             )
 
-        restored = _read_row(engines.tenants.read(connection), edit)
+        restored = _read_row(read_engine, edit)
         row = edit_log.write(session, edit_log.Change(
             person_id=principal.person_id, connection_id=connection.id,
             schema_name=original.schema_name, table_name=original.table_name,
@@ -274,8 +276,10 @@ def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
 
     A request whose row moved goes stale and the answer is 409 with the live
     value. apply_anyway is allowed only on a stale request: it raises a new
-    request against the live value and approves it in the owner's name, so
-    the decision is recorded against what was really on the row.
+    request against the live value the owner was shown (`live_value`,
+    decision D16) and approves it in the owner's name with the same
+    one-statement check, so the decision is recorded against what was really
+    on the row. If the row has moved again since, it goes stale again.
     """
     require(Action.APPROVE_MERGE, principal)
     request_row = resolve_merge_request(session, principal, merge_id)
@@ -297,8 +301,12 @@ def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
             raise ApiError(status.HTTP_400_BAD_REQUEST,
                            f"apply anyway is for a stale request; this one is "
                            f"{request_row.state}", code="not_stale")
-        fresh = merge_core.reraise_against_current(session, read_engine,
-                                                   request_row, edit)
+        if "live_value" not in body.model_fields_set:
+            raise ApiError(status.HTTP_400_BAD_REQUEST,
+                           "apply anyway needs live_value: the value you were "
+                           "shown as the row's current value",
+                           code="live_value_required")
+        fresh = merge_core.reraise_against_shown(session, edit, body.live_value)
         request_row, edit = fresh, session.get(MemberEdit, fresh.member_edit_id)
         result = merge_core.approve(
             session, write_engine, read_engine, request_row, edit,
@@ -349,9 +357,6 @@ def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
 
 
 # ------------------------------------------------------------- internals ----
-
-_WRITTEN = object()
-
 
 @contextmanager
 def _logged(request: Request, principal, connection_id: int | None, question: str):
@@ -404,37 +409,6 @@ def _validate(session, granted, principal, edit: EditRequest, entry) -> None:
         raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, verdict.reason,
                        code="edit_refused", rule=verdict.refusal.value,
                        layer=EDIT_LAYER)
-
-
-def _lock_and_read(write_engine, edit: EditRequest, statement: str,
-                   params: dict, *, expected: str | None):
-    """Check the cell still holds `expected`, and write, in one transaction.
-
-    The row is locked first (FOR UPDATE), so nothing can change it between
-    the check and the write. Returns _WRITTEN, or the live value found
-    instead. Step 5 folds this into one conditional UPDATE (§7.4).
-    """
-    schema = _safe_identifier(edit.schema_name)
-    table = _safe_identifier(edit.table_name)
-    column = _safe_identifier(edit.column_name)
-    key = _safe_identifier(edit.pk_column)
-    lock = " FOR UPDATE" if write_engine.dialect.name == "postgresql" else ""
-    with write_engine.begin() as conn:
-        found = conn.execute(
-            text(f'SELECT "{column}" FROM "{schema}"."{table}" '
-                 f'WHERE "{key}" = :pk{lock}'),
-            {"pk": edit.pk_value},
-        ).first()
-        live = None if found is None or found[0] is None else str(found[0])
-        if found is None or not merge_core._same(live, expected):
-            return live
-        result = conn.execute(text(statement), params)
-        single = assert_single_row(result.rowcount)
-        if not single.allowed:
-            raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, single.reason,
-                           code="edit_refused", rule=single.refusal.value,
-                           layer=EDIT_LAYER)
-    return _WRITTEN
 
 
 def _read_row(read_engine, edit: EditRequest) -> dict:

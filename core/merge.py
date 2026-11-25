@@ -13,10 +13,19 @@ and 42 overwrites 50. A verified value is destroyed by an older proposal, and
 **both writes look correct in the log** — which is what makes it nasty. There
 is no error, no conflict, nothing to notice.
 
-The fix: a merge re-reads the live row and compares it with the *before* value
-the request was raised against. If it moved, nothing is written and the
-request goes **stale** — a state, not an error. The owner is shown all three
-values and decides.
+The fix (§7.4): the check and the write are one statement,
+
+    UPDATE <table> SET <col> = :proposed
+     WHERE <pk> = :pk AND <col> IS NOT DISTINCT FROM :before
+
+One row updated: the value was still what the member saw, and it is merged.
+No row: the row moved, nothing was written, and the request goes **stale** —
+a state, not an error. The owner is shown all three values and decides.
+
+Reading the row first and comparing in Python, as Revision 5 did, left a gap:
+an owner's edit committed between the read and the write was overwritten.
+With one statement the row is locked while it is checked, and a concurrent
+edit is waited for and then seen.
 """
 
 from __future__ import annotations
@@ -30,7 +39,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from core.edit_validator import _safe_identifier, assert_single_row
+from core.edit_validator import (
+    EditRequest, _safe_identifier, assert_single_row, compose_conditional_update,
+)
 from db.entities import MemberEdit, MergeRequest
 from logs import audit_log, edit_log
 
@@ -69,23 +80,33 @@ def read_current_value(engine: Engine, edit: MemberEdit) -> str | None:
     return None if row[0] is None else str(row[0])
 
 
-def _same(a: str | None, b: str | None) -> bool:
-    """Compare as the database would, not as Python would.
+def write_if_unchanged(engine: Engine, req: EditRequest,
+                       expected: str | None) -> bool:
+    """Write `req` only if the cell still holds `expected`, in one statement.
 
-    None and '' are both "empty" to a person filling a gap, and 203 and
-    '203' are the same number arriving through different paths.
+    True: exactly one row was written and committed. False: the cell had
+    moved (or the row is gone) and nothing was written. More than one row
+    cannot happen on a primary key; if it ever did, the transaction rolls
+    back and this raises.
     """
-    if a is None and b is None:
-        return True
-    if a is None or b is None:
-        return (a or "") == (b or "")
-    a_s, b_s = str(a).strip(), str(b).strip()
-    if a_s == b_s:
-        return True
-    try:
-        return float(a_s) == float(b_s)
-    except ValueError:
-        return False
+    statement, params = compose_conditional_update(req, expected)
+    with engine.begin() as conn:
+        result = conn.execute(text(statement), params)
+        if result.rowcount > 1:
+            single = assert_single_row(result.rowcount)
+            # The transaction rolls back on the way out of this block.
+            raise RuntimeError(f"refusing to write: {single.reason}. Nothing was written.")
+    return result.rowcount == 1
+
+
+def as_request(edit: MemberEdit) -> EditRequest:
+    """The member's proposal, as the one write this system can compose."""
+    return EditRequest(
+        connection_id=edit.connection_id, schema_name=edit.schema_name,
+        table_name=edit.table_name, pk_column=edit.pk_column,
+        pk_value=str(edit.pk_value), column_name=edit.column_name,
+        after_value=edit.after_value, note=edit.note,
+    )
 
 
 def approve(
@@ -104,10 +125,10 @@ def approve(
         return MergeResult(MergeOutcome.NOT_FOUND,
                            f"this request is already {merge.state}")
 
-    # --- the staleness check ------------------------------------------------
-    current = read_current_value(read_engine, edit)
-
-    if not _same(current, edit.before_value):
+    # --- check and write, one statement (§7.4) --------------------------------
+    if not write_if_unchanged(write_engine, as_request(edit), edit.before_value):
+        # Nothing was written. Read what the row says now, for the owner.
+        current = read_current_value(read_engine, edit)
         merge.state = "stale"
         merge.decided_at = dt.datetime.now(dt.timezone.utc)
         meta.flush()
@@ -130,25 +151,8 @@ def approve(
             current_value=current,
         )
 
-    # --- apply, with the log row in the same transaction --------------------
-    schema = _safe_identifier(edit.schema_name)
-    table = _safe_identifier(edit.table_name)
-    column = _safe_identifier(edit.column_name)
-    key = _safe_identifier(edit.pk_column)
-
-    statement = text(
-        f'UPDATE "{schema}"."{table}" SET "{column}" = :value WHERE "{key}" = :pk'
-    )
-
-    with write_engine.begin() as conn:
-        result = conn.execute(statement, {"value": edit.after_value, "pk": edit.pk_value})
-        single = assert_single_row(result.rowcount)
-        if not single.allowed:
-            # The transaction rolls back on the way out of this block.
-            raise RuntimeError(
-                f"refusing to merge: {single.reason}. Nothing was written."
-            )
-
+    # Merged and committed on the hosted database. The record follows
+    # (step 5 item 3 reverses this order, §7.5).
     row = edit_log.write(meta, edit_log.Change(
         person_id=edit.person_id,
         connection_id=edit.connection_id,
@@ -209,16 +213,15 @@ def reject(meta: Session, merge: MergeRequest, *, decided_by: int, org_id: int,
                        "table never changed.")
 
 
-def reraise_against_current(
-    meta: Session, read_engine: Engine, merge: MergeRequest, edit: MemberEdit
+def reraise_against_shown(
+    meta: Session, edit: MemberEdit, shown: str | None
 ) -> MergeRequest:
-    """Raise a fresh request against what the row says now.
-
-    Offered instead of "apply anyway", so the decision is recorded against the
-    value that is really on the row rather than the one it had a day ago.
+    """Apply anyway (§7.4 step 4, §10.5; decision D16): a fresh request
+    against the live value the owner was shown, approved at once by the
+    caller with the same one-statement check. If the row has moved again
+    since the owner looked, that check finds nothing and the fresh request
+    goes stale in turn: nothing is overwritten that the owner did not see.
     """
-    current = read_current_value(read_engine, edit)
-
     fresh_edit = MemberEdit(
         person_id=edit.person_id,
         connection_id=edit.connection_id,
@@ -227,9 +230,9 @@ def reraise_against_current(
         pk_column=edit.pk_column,
         pk_value=edit.pk_value,
         column_name=edit.column_name,
-        before_value=current,          # the new baseline
+        before_value=shown,            # the new baseline: what the owner saw
         after_value=edit.after_value,
-        note=(edit.note or "") + " (re-raised against the current value)",
+        note=(edit.note or "") + " (applied anyway, against the value shown)",
     )
     meta.add(fresh_edit)
     meta.flush()

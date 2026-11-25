@@ -578,6 +578,9 @@ class MergeItem(Model):
 class ResolveIn(Model):
     decision: Literal["approve", "reject", "apply_anyway"]
     reason: str | None = Field(default=None, max_length=500)
+    # Decision D16: required with apply_anyway -- the live value the owner was
+    # shown. The fresh request is raised against it (§7.4 step 4).
+    live_value: str | None = Field(default=None, max_length=10_000)
 
 
 class ResolveOut(Model):

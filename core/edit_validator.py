@@ -192,6 +192,24 @@ def compose_update(req: EditRequest) -> tuple[str, dict[str, object]]:
     return sql, {"new_value": req.after_value, "pk_value": req.pk_value}
 
 
+def compose_conditional_update(req: EditRequest,
+                               expected: str | None) -> tuple[str, dict[str, object]]:
+    """The same UPDATE, written only if the cell still holds `expected` (§7.4).
+
+    The check and the write are one statement, so the row cannot move between
+    them; two statements in one transaction would not be enough under READ
+    COMMITTED. IS NOT DISTINCT FROM, not =, because filling a gap means the
+    expected value is NULL, and NULL = NULL is not true. Used by a merge
+    (expected = the before value the member saw) and by undo (§7.2 step 5,
+    expected = the value the correction wrote).
+    """
+    sql, params = compose_update(req)
+    column = _safe_identifier(req.column_name)
+    sql += f' AND "{column}" IS NOT DISTINCT FROM :expected'
+    params["expected"] = expected
+    return sql, params
+
+
 def assert_single_row(affected: int) -> EditVerdict:
     """Rule 3, checked against reality rather than intention.
 
