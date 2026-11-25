@@ -40,6 +40,7 @@ export default function Shell({ title, context, right, children, footer }) {
         <nav className="flex-auto overflow-y-auto py-8">
           {isOwner && <NavHead>Your organisation</NavHead>}
           {isOwner && <NavItem to="/databases" icon="▤">Databases</NavItem>}
+          {isOwner && <NavItem to="/people" icon="◎">People and access</NavItem>}
           {isOwner && <NavHead>Use the product</NavHead>}
           <NavItem to="/ask" icon="○">Ask</NavItem>
 

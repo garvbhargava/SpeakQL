@@ -21,8 +21,12 @@ export function Section({ children }) {
   )
 }
 
-export function Card({ children, className = '' }) {
-  return <div className={`border border-rule rounded-r bg-panel px-18 py-16 ${className}`}>{children}</div>
+export function Card({ children, className = '', ...rest }) {
+  return (
+    <div className={`border border-rule rounded-r bg-panel px-18 py-16 ${className}`} {...rest}>
+      {children}
+    </div>
+  )
 }
 
 const BUTTON = {
