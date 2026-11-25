@@ -147,8 +147,15 @@ export const corrections = {
   undo: (editId, note = null) =>
     post('/api/rows/undo', note ? { edit_id: editId, note } : { edit_id: editId }),
   merges: () => get('/api/merges'),
-  resolve: (mergeId, decision, reason = null) =>
-    post(`/api/merges/${mergeId}/resolve`, reason ? { decision, reason } : { decision }),
+  /** `liveValue`, with apply_anyway only (D16): the "is now" value the owner
+   *  was shown; the new request is raised against it, and goes stale again
+   *  if the row has moved since. */
+  resolve: (mergeId, decision, { reason = null, liveValue } = {}) =>
+    post(`/api/merges/${mergeId}/resolve`, {
+      decision,
+      ...(reason ? { reason } : {}),
+      ...(decision === 'apply_anyway' ? { live_value: liveValue ?? null } : {}),
+    }),
 }
 
 // ------------------------------------------------------------- meta --

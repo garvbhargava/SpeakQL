@@ -41,8 +41,11 @@ export default function Shell({ title, context, right, children, footer }) {
           {isOwner && <NavHead>Your organisation</NavHead>}
           {isOwner && <NavItem to="/databases" icon="▤">Databases</NavItem>}
           {isOwner && <NavItem to="/people" icon="◎">People and access</NavItem>}
+          {isOwner && <NavHead>Data quality</NavHead>}
+          {isOwner && <NavItem to="/merges" icon="⑂">Merge requests</NavItem>}
           {isOwner && <NavHead>Use the product</NavHead>}
           <NavItem to="/ask" icon="○">Ask</NavItem>
+          {!isOwner && <NavItem to="/merges" icon="⑂">Your corrections</NavItem>}
 
           <div className="flex justify-between font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 px-16 pt-12 pb-5">
             <span>Databases</span>

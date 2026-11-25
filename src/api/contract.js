@@ -463,6 +463,8 @@ export const MergeItem = {
 export const ResolveIn = {
   decision: ['one', 'approve', 'reject', 'apply_anyway'],
   reason: ['opt', 'str'],
+  // STEP 5 (D16): with apply_anyway, the live value the owner was shown.
+  live_value: ['opt', ['nullable', 'str']],
 }
 
 export const ResolveOut = {
