@@ -55,7 +55,7 @@ from app.rbac import (
     Action, Denied, GrantedConnection, Principal, RefusedObject,
     permitted_tables, persona_for, require, resolve_connection,
 )
-from core import executor, question_handler, visualiser
+from core import clarifier, executor, question_handler, visualiser
 from core.context_resolver import resolve as resolve_context
 from core.executor import OverlaySpec
 from core.explainer import explain
@@ -386,22 +386,10 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
 
         # -- 5. ambiguous? ask back, once -----------------------------------
         yield _stage(5)
-        ambiguity = question_handler.check_ambiguity(question)
-        if ambiguity.ambiguous:
-            options = [{"id": str(i + 1), "label": o["label"],
-                        "definition": o["definition"]}
-                       for i, o in enumerate(ambiguity.options)]
-            asked = Clarification(message_id=turn.message_id, options=options,
-                                  round=1, question=question,
-                                  connection_id=turn.connection_id,
-                                  persona=turn.persona)
-            session.add(asked)
-            session.flush()
-            entry.outcome = Outcome.CLARIFIED
-            entry.clarified = True
-            run.terminal = ("clarification", schemas.ClarificationEvent(
-                clarification_id=asked.id,
-                options=[schemas.ClarifyOption(**o) for o in options]))
+        # The clarifier's retrieval trigger (§4.1 step 5).
+        options = clarifier.readings(question)
+        if options:
+            _ask_back(session, turn, entry, run, question, options)
             return
     else:
         # Resumed by /clarify. The chosen reading is folded in and it
@@ -435,7 +423,11 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     fallback = gemma if codet5 is not None else None
 
     routing = route(question, schema, permitted, primary=primary,
-                    fallback=fallback, threshold=settings.confidence_threshold)
+                    fallback=fallback, high=settings.confidence_high,
+                    low=settings.confidence_low,
+                    # The confidence trigger may ask only if nothing was asked
+                    # in this turn (§5.2): never on a resumed turn.
+                    may_ask_back=turn.choice is None and bool(clarifier.readings(question)))
     yield _stage(7)
     yield _stage(8)
 
@@ -449,6 +441,11 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
     entry.generated_sql = routing.sql or None
     if routing.verdict is not None:
         entry.valid = routing.verdict.allowed
+
+    if routing.route is Route.CLARIFY:
+        # The clarifier's confidence trigger (§4.1 step 8): nothing runs.
+        _ask_back(session, turn, entry, run, question, clarifier.readings(question))
+        return
 
     if _nothing_to_run(routing, entry, run):
         return
@@ -828,6 +825,23 @@ def _headline(columns: list[str], rows: list[tuple]) -> str:
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float, decimal.Decimal)) and not isinstance(value, bool)
+
+
+def _ask_back(session, turn, entry, run, question: str, readings: list[dict]) -> None:
+    """One clarification round (CLARIFY_MAX_ROUNDS = 1): the readings become
+    the options, and the turn waits for /clarify to resume it at step 6."""
+    options = [{"id": str(i + 1), "label": o["label"], "definition": o["definition"]}
+               for i, o in enumerate(readings)]
+    asked = Clarification(message_id=turn.message_id, options=options, round=1,
+                          question=question, connection_id=turn.connection_id,
+                          persona=turn.persona)
+    session.add(asked)
+    session.flush()
+    entry.outcome = Outcome.CLARIFIED
+    entry.clarified = True
+    run.terminal = ("clarification", schemas.ClarificationEvent(
+        clarification_id=asked.id,
+        options=[schemas.ClarifyOption(**o) for o in options]))
 
 
 def _figure(value) -> str:

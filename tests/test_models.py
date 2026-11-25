@@ -341,6 +341,7 @@ class _Writes(Generator):
 
 
 PERMITTED = Permitted(frozenset({"public.regions"}))
+BANDS = {"high": 0.63, "low": 0.47}       # §5.2, the defaults in app/config.py
 
 
 def test_without_a_checkpoint_the_fallback_answers():
@@ -349,7 +350,7 @@ def test_without_a_checkpoint_the_fallback_answers():
     result = route("q", "schema", PERMITTED,
                    primary=_Refuses(),
                    fallback=_Writes("SELECT region_name FROM public.regions", 0.8),
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.ESCALATED
     assert result.ok
 
@@ -358,7 +359,7 @@ def test_no_generator_at_all_is_not_reported_as_a_refusal():
     """Nothing was refused -- there was nothing to refuse. Reporting this as
     "Layer 2 refused it" points at the validator, which never ran."""
     result = route("q", "schema", PERMITTED, primary=_Refuses(), fallback=None,
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.UNAVAILABLE
     assert not result.ok
     assert "no generator" in result.note
@@ -369,7 +370,7 @@ def test_low_confidence_escalates_and_the_fallback_is_validated_too():
                    primary=_Writes("SELECT region_name FROM public.regions", 0.2,
                                    "codet5-small"),
                    fallback=_Writes("SELECT * FROM other_tenant.payroll", 0.9),
-                   threshold=0.55)
+                   **BANDS)
     # The fallback's answer is refused by the SAME validator. A bigger model
     # is given no more trust.
     assert result.route is Route.REFUSED
@@ -387,7 +388,7 @@ def test_a_confident_local_answer_never_calls_the_fallback():
                    primary=_Writes("SELECT region_name FROM public.regions", 0.91,
                                    "codet5-small"),
                    fallback=_Counts("SELECT 1", 0.99),
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.LOCAL
     assert result.generator == "codet5-small"
     assert not called, "the fallback ran for an answer that was already good"
@@ -401,7 +402,7 @@ def test_a_fallback_that_declines_is_a_refusal():
                    primary=_Writes("SELECT region_name FROM public.regions", 0.2,
                                    "codet5-small"),
                    fallback=_Writes("", 0.0, "gemma3:4b"),
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.CANNOT_ANSWER
     assert not result.ok
 
@@ -413,7 +414,7 @@ def test_no_valid_local_sql_and_no_fallback_is_unavailable_not_blocked():
                    primary=_Writes("SELECT * FROM other_tenant.payroll", 0.9,
                                    "codet5-small"),
                    fallback=_Refuses(),
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.UNAVAILABLE
     assert "unreachable" in result.note
 
@@ -423,6 +424,53 @@ def test_a_valid_but_uncertain_local_answer_stands_when_the_fallback_is_down():
                    primary=_Writes("SELECT region_name FROM public.regions", 0.2,
                                    "codet5-small"),
                    fallback=_Refuses(),
-                   threshold=0.55)
+                   **BANDS)
     assert result.route is Route.LOCAL
     assert result.generator == "codet5-small"
+
+
+# ---------------------------------------------- the three bands (§5.2) ----
+
+def _band(confidence: float, *, may_ask_back: bool):
+    called = []
+
+    class _Counts(_Writes):
+        def generate(self, question, schema):
+            called.append(1)
+            return super().generate(question, schema)
+
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT region_name FROM public.regions",
+                                   confidence, "codet5-small"),
+                   fallback=_Counts("SELECT region_name FROM public.regions", 0.9, "gemma3:4b"),
+                   may_ask_back=may_ask_back, **BANDS)
+    return result, bool(called)
+
+
+@pytest.mark.parametrize("confidence, may_ask_back, expected, gemma_ran", [
+    (0.63, True, Route.LOCAL, False),        # at HIGH: local
+    (0.62, True, Route.CLARIFY, False),      # in the band, readings: ask back
+    (0.47, True, Route.CLARIFY, False),      # at LOW, still in the band
+    (0.62, False, Route.ESCALATED, True),    # in the band, nothing to ask: Gemma
+    (0.46, True, Route.ESCALATED, True),     # below LOW: Gemma, never ask back
+])
+def test_the_three_bands(confidence, may_ask_back, expected, gemma_ran):
+    result, called = _band(confidence, may_ask_back=may_ask_back)
+    assert result.route is expected
+    assert called is gemma_ran
+
+
+def test_the_band_never_asks_back_for_a_statement_the_validator_refused():
+    result = route("q", "schema", PERMITTED,
+                   primary=_Writes("SELECT * FROM other_tenant.payroll", 0.55, "codet5-small"),
+                   fallback=_Writes("SELECT region_name FROM public.regions", 0.9, "gemma3:4b"),
+                   may_ask_back=True, **BANDS)
+    assert result.route is Route.ESCALATED
+
+
+def test_the_clarifier_finds_two_to_four_readings_or_none():
+    from core import clarifier  # noqa: PLC0415
+
+    ambiguous, plain = "Which was our best month?", "Total sales in November 2025"
+    assert 2 <= len(clarifier.readings(ambiguous)) <= 4
+    assert clarifier.readings(plain) == []

@@ -24,7 +24,7 @@ from decimal import Decimal
 
 import pytest
 
-from core import question_handler, visualiser
+from core import clarifier, question_handler, visualiser
 from core.context_resolver import resolve
 from core.explainer import explain, invented_numbers
 from core.llm_client import Completion, LLMClient
@@ -72,7 +72,7 @@ def test_an_empty_question_is_not_a_question():
 def test_a_word_with_two_defensible_meanings_is_asked_about():
     """"Best" could be revenue, growth or margin. Guessing produces a
     confidently wrong answer rather than a slightly wrong one."""
-    ambiguity = question_handler.check_ambiguity("Which was our best month?")
+    ambiguity = clarifier.check_ambiguity("Which was our best month?")
     assert ambiguity.ambiguous
     assert ambiguity.term == "best"
     assert len(ambiguity.options) >= 2
@@ -80,7 +80,7 @@ def test_a_word_with_two_defensible_meanings_is_asked_about():
 
 
 def test_a_precise_question_is_not_interrupted():
-    assert not question_handler.check_ambiguity(
+    assert not clarifier.check_ambiguity(
         "What is the total order amount for each region?").ambiguous
 
 

@@ -119,9 +119,9 @@ async def lifespan(application: FastAPI):
         )
 
     log.info(
-        "started env=%s llm=%s/%s threshold=%.2f free_email=%s",
+        "started env=%s llm=%s/%s bands=%.2f/%.2f free_email=%s",
         settings.env, settings.llm_mode, settings.llm_model,
-        settings.confidence_threshold, settings.free_email_mode,
+        settings.confidence_low, settings.confidence_high, settings.free_email_mode,
     )
     try:
         yield

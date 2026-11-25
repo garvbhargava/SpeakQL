@@ -74,7 +74,8 @@ class Settings:
     llm_mode: str          # local | hosted
     llm_model: str
     llm_endpoint: str
-    confidence_threshold: float
+    confidence_high: float     # §5.2 CONFIDENCE_HIGH: at or above, answer locally
+    confidence_low: float      # §5.2 CONFIDENCE_LOW: below, go to Gemma
     # The two trained checkpoints. Both are optional: without them the
     # pipeline uses lexical retrieval and Gemma, which is the study's
     # off-the-shelf baseline rather than a broken state.
@@ -176,9 +177,13 @@ def load() -> Settings:
             f"got {free_email_mode!r}"
         )
 
-    threshold = _float("CONFIDENCE_THRESHOLD", 0.55)
-    if not 0.0 < threshold < 1.0:
-        raise ConfigError(f"CONFIDENCE_THRESHOLD must sit between 0 and 1, got {threshold}")
+    # §5.2: three bands, two edges. Between them CodeT5 is uncertain: ask back
+    # once if the question has 2-4 readings, otherwise go to Gemma.
+    confidence_high = _float("CONFIDENCE_HIGH", 0.63)
+    confidence_low = _float("CONFIDENCE_LOW", 0.47)
+    if not 0.0 < confidence_low <= confidence_high < 1.0:
+        raise ConfigError("CONFIDENCE_LOW and CONFIDENCE_HIGH must satisfy "
+                          f"0 < low <= high < 1, got {confidence_low} and {confidence_high}")
 
     retrieval_floor = _float("RETRIEVAL_MIN_SIMILARITY", 0.30)
     if not -1.0 <= retrieval_floor < 1.0:
@@ -211,7 +216,8 @@ def load() -> Settings:
         llm_mode=llm_mode,
         llm_model=_optional("LLM_MODEL", "gemma3:4b"),
         llm_endpoint=_optional("LLM_ENDPOINT", "http://llm:11434"),
-        confidence_threshold=threshold,
+        confidence_high=confidence_high,
+        confidence_low=confidence_low,
         generator_checkpoint=_optional("GENERATOR_CHECKPOINT",
                                        "ml/checkpoints/generator"),
         retriever_checkpoint=_optional("RETRIEVER_CHECKPOINT",
