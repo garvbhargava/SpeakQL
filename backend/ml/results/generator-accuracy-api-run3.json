@@ -1,0 +1,111 @@
+{
+  "codet5-small": {
+    "model": "codet5-small, third run, API path",
+    "n": 271,
+    "exact": 158,
+    "execution": 164,
+    "valid": 242,
+    "validator": 271,
+    "unrunnable_gold": 0,
+    "errors": 0,
+    "by_kind": {
+      "new phrasing": {
+        "n": 210,
+        "exact": 149,
+        "execution": 150,
+        "valid": 193,
+        "validator": 210,
+        "exact_pct": 71.0,
+        "execution_pct": 71.4,
+        "valid_pct": 91.9,
+        "validator_pct": 100.0
+      },
+      "new shape": {
+        "n": 61,
+        "exact": 9,
+        "execution": 14,
+        "valid": 49,
+        "validator": 61,
+        "exact_pct": 14.8,
+        "execution_pct": 23.0,
+        "valid_pct": 80.3,
+        "validator_pct": 100.0
+      }
+    },
+    "examples": [
+      {
+        "question": "Top region for September 2025 (from 2025-09-01 to before 2025-10-01)",
+        "kind": "new phrasing",
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date >= '2025-09-01' AND o.order_date < '2025-10-01' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.name = '2025-09-01' AND o.name < '2025-10-01' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1"
+      },
+      {
+        "question": "Give me West's sales total",
+        "kind": "new phrasing",
+        "gold": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE r.region_name = 'West'",
+        "predicted": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN employees AS e ON e.employee_id = o.employee_id WHERE e.name = 'West'"
+      },
+      {
+        "question": "What did each month bring in?",
+        "kind": "new phrasing",
+        "gold": "SELECT DATE_TRUNC('MONTH', order_date) AS month, SUM(amount) AS total_amount FROM orders GROUP BY month ORDER BY month",
+        "predicted": "SELECT DATE_TRUNC('MONTH', order_date) AS month, SUM(amount) AS total_amount FROM orders GROUP BY month ORDER BY total_amount DESC"
+      },
+      {
+        "question": "Number of shipments during the week of 16 March 2025",
+        "kind": "new phrasing",
+        "gold": "SELECT COUNT(*) AS shipments FROM shipments WHERE shipped_on >= '2025-03-16' AND shipped_on < '2025-03-23'",
+        "predicted": "SELECT COUNT(*) AS shipments FROM shipments WHERE shipped_on >= '2025-03-16' AND shipped_on < '2025-03-16'"
+      },
+      {
+        "question": "Which warehouses ship the most?",
+        "kind": "new phrasing",
+        "gold": "SELECT w.name, COUNT(*) AS shipments FROM shipments AS s JOIN warehouses AS w ON w.warehouse_id = s.warehouse_id GROUP BY w.name ORDER BY shipments DESC",
+        "predicted": "SELECT w.name, city, COUNT(*) AS shipments FROM shipments AS s JOIN warehouses AS w ON w.warehouse_id = s.warehouse_id GROUP BY w.name ORDER BY shipments DESC LIMIT 1"
+      },
+      {
+        "question": "Which product tops the revenue list?",
+        "kind": "new phrasing",
+        "gold": "SELECT p.name, SUM(oi.qty * oi.unit_price) AS revenue FROM order_items AS oi JOIN products AS p ON p.product_id = oi.product_id GROUP BY p.name ORDER BY revenue DESC LIMIT 1",
+        "predicted": "SELECT p.name, SUM(oi.qty * oi.unit_price) AS revenue FROM order_items AS oi JOIN products AS p ON p.product_id = oi.product_id GROUP BY p.name ORDER BY revenue DESC"
+      },
+      {
+        "question": "Price of CT-1182",
+        "kind": "new phrasing",
+        "gold": "SELECT name, unit_cost FROM products WHERE sku = 'CT-1182'",
+        "predicted": "SELECT SUM(oi.qty) AS quantity FROM order_items AS oi JOIN products AS p ON p.product_id = oi.product_id WHERE p.name = 'CT-1182'"
+      },
+      {
+        "question": "Price of TP-3100",
+        "kind": "new phrasing",
+        "gold": "SELECT name, unit_cost FROM products WHERE sku = 'TP-3100'",
+        "predicted": "SELECT SUM(oi.qty) AS quantity FROM order_items AS oi JOIN products AS p ON p.product_id = oi.product_id WHERE p.name = 'TP-3100'"
+      }
+    ],
+    "seconds": 301.1,
+    "ms_per_question": 1111,
+    "exact_pct": 58.3,
+    "execution_pct": 60.5,
+    "valid_pct": 89.3,
+    "validator_pct": 100.0,
+    "checkpoint": "ml/checkpoints/generator",
+    "checkpoint_sha256": "61330928c29616ccb1bac8328b99abd71c06ec9e6f0c6310a7fe664a63d13c87",
+    "test_file_sha256": "0310c5dcedd7553a2af4f9b5352c09ab0d45653efbc80f37e6c6ce26de24268e",
+    "measured_on": "synthetic held-out test split (ml/data/synth/test.jsonl)",
+    "inputs": "api",
+    "retriever_sha256": "6885f0bd0b77835b71575de947177db769786d094cef81d8b40bcd927258d035",
+    "tables_sent": {
+      "3": 82,
+      "4": 34,
+      "5": 45,
+      "6": 31,
+      "7": 11,
+      "8": 21,
+      "9": 21,
+      "10": 18,
+      "11": 8
+    },
+    "gold_table_missing": 11,
+    "inputs_over_window": 0
+  }
+}

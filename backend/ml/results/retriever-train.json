@@ -1,0 +1,16 @@
+{
+  "base_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "spider_pairs": 9553,
+  "warehouse_pairs": 2515,
+  "mined_negatives": 1242,
+  "negatives": "same-schema: 50% of warehouse negatives mined from the untrained model's ranking, the rest uniform; Spider uniform",
+  "warehouse_text": "every column with its registry description",
+  "left_out": 1,
+  "epochs": 1,
+  "batch": 20,
+  "lr": 2e-05,
+  "steps": 604,
+  "minutes": 17.7,
+  "sha256": "6885f0bd0b77835b71575de947177db769786d094cef81d8b40bcd927258d035",
+  "checkpoint": "/srv/ml/checkpoints/retriever"
+}
