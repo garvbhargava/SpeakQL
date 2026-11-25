@@ -831,13 +831,18 @@ def _is_number(value) -> bool:
 
 
 def _figure(value) -> str:
-    """A number as the headline shows it (D11): an integer whole ("1,083"),
-    a database decimal at the scale the database gave it ("566,940.00"), a
-    float to two places."""
+    """A number as the headline shows it (D11, D15): an integer whole
+    ("1,083"), a database decimal at the scale the database gave it
+    ("566,940.00") but never more than two places ("80,991.43" for an
+    AVG's long scale), a float to two places. Only the headline is rounded;
+    the rows keep their exact values."""
     if isinstance(value, decimal.Decimal):
         if not value.is_finite():
             return str(value)
-        places = max(0, -value.as_tuple().exponent)
+        places = min(2, max(0, -value.as_tuple().exponent))
+        # Half up, as people round: 0.125 reads 0.13.
+        value = value.quantize(decimal.Decimal(1).scaleb(-places),
+                               rounding=decimal.ROUND_HALF_UP)
         return f"{value:,.{places}f}"
     if isinstance(value, float):
         return f"{value:,.2f}"

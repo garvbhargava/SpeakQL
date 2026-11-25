@@ -599,6 +599,9 @@ def test_one_number_is_the_headline_and_missing_values_are_counted(client, asker
     (["total_sales", "region_name"], [(Decimal("482140.00"), "West")], "West, 482,140.00"),
     (["carrier", "units"], [("Coastal", 59891)], "Coastal, 59,891"),
     (["share"], [(0.5,)], "0.50"),                              # a float: two places
+    (["avg"], [(Decimal("80991.428571428571"),)], "80,991.43"),  # D15: at most two places
+    (["rate"], [(Decimal("0.125"),)], "0.13"),                  # D15: rounded, not cut
+    (["total"], [(Decimal("482140.5"),)], "482,140.5"),         # fewer places stay as given
     (["total"], [(None,)], "no value"),
     (["shipped"], [(True,)], "yes"),
     (["region_name", "total_sales"], [("West", None)], "1 row"),          # no number to show
