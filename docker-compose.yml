@@ -1,0 +1,31 @@
+# SpeakQL, the whole project in one place (CLAUDE.md section 2, step 4b).
+#
+#   backend/    the Backend branch, brought in with git subtree
+#   frontend/   the Frontend branch, the same way
+#   web         the React build, served by nginx on :5173, with /api passed
+#               through to the api service -- the same origin, so the
+#               browser needs no CORS, and unbuffered, so an answer streams
+#               event by event (§10.6)
+#
+#   cp backend/.env.example backend/.env    then set its keys and passwords
+#   docker compose --profile local-llm up -d --build
+#   docker compose --profile setup run --rm bootstrap
+#
+# Code changes on Backend or Frontend, never here; bring them in with
+# git subtree merge --prefix=backend Backend (and frontend Frontend).
+
+name: speakql
+
+include:
+  - backend/docker-compose.yml
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
