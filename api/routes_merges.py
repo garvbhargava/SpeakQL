@@ -16,6 +16,13 @@ own warehouse and cannot land in anybody else's.
 Each correction and undo writes one query_log row with mode = 'correct'
 (§12.1), whatever its outcome, in a session of its own so that a refusal's
 rollback does not take it away.
+
+**One order for every write (§7.5).** A correction changes a hosted database
+but its record lives in speakql_meta, and the two cannot commit as one. So:
+make every hosted change without committing (`_held`), write the record and
+commit it (the decision), then commit the hosted transactions (`_decide`).
+If the process stops in between, the startup repair applies what the record
+holds (core/repair.py).
 """
 
 from __future__ import annotations
@@ -33,11 +40,12 @@ from app.object_access import resolve_merge_request, resolve_own_change
 from app.ratelimit import Limited
 from app.rbac import Action, Denied, require, resolve_connection
 from core import merge as merge_core
+from core import repair as repair_core
 from core.edit_validator import (
     EditContext, EditRequest, _safe_identifier, assert_single_row,
     compose_conditional_update, compose_update, validate_edit,
 )
-from db.edits_engine import sync_rows
+from db.edits_engine import sync_rows_on
 from db.entities import (
     Connection, EditableTable, MemberEdit, MergeRequest, Person, SchemaColumn,
 )
@@ -88,13 +96,15 @@ def correct(body: schemas.CorrectIn, request: Request, principal: PrincipalDep,
         _validate(session, granted, principal, edit, entry)
 
         read_engine = engines.tenants.read(connection)
-        before = merge_core.read_current_value(read_engine, _as_member_edit(edit))
 
         # --- the owner path: straight to the real table --------------------
         if principal.is_owner:
             statement, params = compose_update(edit)
             entry.generated_sql = statement
-            with write_engine.begin() as conn:
+            with _held(write_engine) as conn:
+                # §7.2 step 2: the row is read FOR UPDATE first, which locks it
+                # and gives the exact before value for edit_log.
+                before = _lock_cell(conn, edit)
                 result = conn.execute(text(statement), params)
                 single = assert_single_row(result.rowcount)
                 if not single.allowed:
@@ -103,25 +113,25 @@ def correct(body: schemas.CorrectIn, request: Request, principal: PrincipalDep,
                     raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY,
                                    single.reason, code="edit_refused",
                                    rule=single.refusal.value, layer=EDIT_LAYER)
+                row = edit_log.write(session, edit_log.Change(
+                    person_id=principal.person_id, connection_id=connection.id,
+                    schema_name=schema_name, table_name=table_name,
+                    pk_column=body.pk_column, pk_value=pk_value,
+                    column_name=body.column, before_value=before,
+                    after_value=after, note=body.note,
+                ))
+                _decide(session, engines, conn)
 
-            # Read back before this request's own writes: other engines are
-            # touched only while this session has nothing pending.
             written = _read_row(read_engine, edit)
-            row = edit_log.write(session, edit_log.Change(
-                person_id=principal.person_id, connection_id=connection.id,
-                schema_name=schema_name, table_name=table_name,
-                pk_column=body.pk_column, pk_value=pk_value,
-                column_name=body.column, before_value=before,
-                after_value=after, note=body.note,
-            ))
-            session.flush()
             entry.outcome = Outcome.ANSWERED
             return schemas.CorrectOut(row=written, mode="applied",
                                       edit_id=row.id, recalculated=True)
 
         # --- the member path: their overlay, and a merge request -----------
-        # The row as it really is; the member's pending value goes over it
-        # below. Read before this request's own writes.
+        # The before value is read under speakql_ro when the correction is
+        # made (§7.3 step 3), with the row as it really is; the member's
+        # pending value goes over it below.
+        before = merge_core.read_current_value(read_engine, _as_member_edit(edit))
         row = _read_row(read_engine, edit)
 
         # A newer proposal for the same cell replaces the older one rather
@@ -143,9 +153,12 @@ def correct(body: schemas.CorrectIn, request: Request, principal: PrincipalDep,
         session.add(merge)
         session.flush()
 
-        # Their own answers use it from this moment on.
-        _sync_overlay(session, edits_engine, principal.person_id, connection.id,
-                      table_name)
+        # Their own answers use it from this moment on: the overlay, held,
+        # then the record, then the overlay committed (§7.5).
+        with _held(edits_engine) as overlay:
+            _sync_overlay(session, overlay, principal.person_id, connection.id,
+                          table_name)
+            _decide(session, engines, overlay)
 
         owner = session.scalar(select(Person).where(
             Person.org_id == principal.org_id, Person.product_role == "owner"
@@ -206,26 +219,27 @@ def undo(body: schemas.UndoIn, request: Request, principal: PrincipalDep,
         # statement, the same check a merge uses (§7.4).
         entry.generated_sql, _ = compose_conditional_update(edit, original.after_value)
         read_engine = engines.tenants.read(connection)
-        if not merge_core.write_if_unchanged(write_engine, edit, original.after_value):
-            live = merge_core.read_current_value(read_engine, _as_member_edit(edit))
-            entry.outcome, entry.refused_by = Outcome.BLOCKED, "the cell moved"
-            raise ApiError(
-                status.HTTP_409_CONFLICT,
-                "this cell has changed since the correction, so undoing it "
-                "would destroy the newer value. Nothing was written.",
-                code="moved", live_value=live,
-            )
+        with _held(write_engine) as conn:
+            if not merge_core.write_if_unchanged(conn, edit, original.after_value):
+                live = merge_core.read_current_value(read_engine, _as_member_edit(edit))
+                entry.outcome, entry.refused_by = Outcome.BLOCKED, "the cell moved"
+                raise ApiError(
+                    status.HTTP_409_CONFLICT,
+                    "this cell has changed since the correction, so undoing it "
+                    "would destroy the newer value. Nothing was written.",
+                    code="moved", live_value=live,
+                )
+            row = edit_log.write(session, edit_log.Change(
+                person_id=principal.person_id, connection_id=connection.id,
+                schema_name=original.schema_name, table_name=original.table_name,
+                pk_column=original.pk_column, pk_value=original.pk_value,
+                column_name=original.column_name,
+                before_value=original.after_value, after_value=original.before_value,
+                note=body.note or "undo", undo_of=original.id,
+            ))
+            _decide(session, engines, conn)
 
         restored = _read_row(read_engine, edit)
-        row = edit_log.write(session, edit_log.Change(
-            person_id=principal.person_id, connection_id=connection.id,
-            schema_name=original.schema_name, table_name=original.table_name,
-            pk_column=original.pk_column, pk_value=original.pk_value,
-            column_name=original.column_name,
-            before_value=original.after_value, after_value=original.before_value,
-            note=body.note or "undo", undo_of=original.id,
-        ))
-        session.flush()
         entry.outcome = Outcome.ANSWERED
         return schemas.UndoOut(row=restored, edit_id=row.id, recalculated=True)
 
@@ -296,45 +310,55 @@ def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
                        code="edit_refused", rule=str(exc), layer=EDIT_LAYER) from exc
     read_engine = engines.tenants.read(connection)
 
-    if body.decision == "apply_anyway":
-        if request_row.state != "stale":
-            raise ApiError(status.HTTP_400_BAD_REQUEST,
-                           f"apply anyway is for a stale request; this one is "
-                           f"{request_row.state}", code="not_stale")
-        if "live_value" not in body.model_fields_set:
-            raise ApiError(status.HTTP_400_BAD_REQUEST,
-                           "apply anyway needs live_value: the value you were "
-                           "shown as the row's current value",
-                           code="live_value_required")
-        fresh = merge_core.reraise_against_shown(session, edit, body.live_value)
-        request_row, edit = fresh, session.get(MemberEdit, fresh.member_edit_id)
-        result = merge_core.approve(
-            session, write_engine, read_engine, request_row, edit,
-            decided_by=principal.person_id, org_id=principal.org_id,
-        )
-    elif body.decision == "approve":
-        if request_row.state != "open":
-            raise ApiError(status.HTTP_400_BAD_REQUEST,
-                           f"this request is already {request_row.state}",
-                           code="not_open")
-        result = merge_core.approve(
-            session, write_engine, read_engine, request_row, edit,
-            decided_by=principal.person_id, org_id=principal.org_id,
-        )
-    else:
-        result = merge_core.reject(
-            session, request_row, decided_by=principal.person_id,
-            org_id=principal.org_id, reason=body.reason,
-        )
-        if result.outcome is merge_core.MergeOutcome.NOT_FOUND:
-            raise ApiError(status.HTTP_400_BAD_REQUEST, result.message,
-                           code="not_open")
+    original = request_row
+    with _held(write_engine) as conn, _held(edits_engine) as overlay:
+        if body.decision == "apply_anyway":
+            if request_row.state != "stale":
+                raise ApiError(status.HTTP_400_BAD_REQUEST,
+                               f"apply anyway is for a stale request; this one is "
+                               f"{request_row.state}", code="not_stale")
+            if "live_value" not in body.model_fields_set:
+                raise ApiError(status.HTTP_400_BAD_REQUEST,
+                               "apply anyway needs live_value: the value you were "
+                               "shown as the row's current value",
+                               code="live_value_required")
+            fresh = merge_core.reraise_against_shown(session, edit, body.live_value)
+            request_row, edit = fresh, session.get(MemberEdit, fresh.member_edit_id)
+            result = merge_core.approve(
+                session, conn, read_engine, request_row, edit,
+                decided_by=principal.person_id, org_id=principal.org_id,
+            )
+            if result.outcome is merge_core.MergeOutcome.MERGED:
+                # The member's original proposal is what was applied.
+                original.state = "merged"
+                original.decided_by = principal.person_id
+                original.decided_at = request_row.decided_at
+                session.flush()
+        elif body.decision == "approve":
+            if request_row.state != "open":
+                raise ApiError(status.HTTP_400_BAD_REQUEST,
+                               f"this request is already {request_row.state}",
+                               code="not_open")
+            result = merge_core.approve(
+                session, conn, read_engine, request_row, edit,
+                decided_by=principal.person_id, org_id=principal.org_id,
+            )
+        else:
+            result = merge_core.reject(
+                session, request_row, decided_by=principal.person_id,
+                org_id=principal.org_id, reason=body.reason,
+            )
+            if result.outcome is merge_core.MergeOutcome.NOT_FOUND:
+                raise ApiError(status.HTTP_400_BAD_REQUEST, result.message,
+                               code="not_open")
 
-    # Whatever the decision, the request is no longer open, so it leaves the
-    # member's overlay: merged values now come from the real table, rejected
-    # and stale ones are gone from their answers.
-    _sync_overlay(session, edits_engine, edit.person_id, connection.id,
-                  edit.table_name)
+        # The member's overlay follows the queue: a merged value now comes
+        # from the real table and a rejected one is gone; a stale one stays
+        # in their own answers until it is decided (§7.3). Held, then the
+        # record, then the hosted commits, row first (§7.5).
+        _sync_overlay(session, overlay, edit.person_id, connection.id,
+                      edit.table_name)
+        _decide(session, engines, conn, overlay)
 
     member = session.get(Person, edit.person_id)
     if member is not None and result.outcome in (merge_core.MergeOutcome.MERGED,
@@ -347,9 +371,7 @@ def resolve(merge_id: int, body: schemas.ResolveIn, principal: PrincipalDep,
         )
 
     if result.outcome is merge_core.MergeOutcome.STALE:
-        # Committed before refusing: the request IS stale now, and the
-        # rollback that follows a raised error would otherwise undo that.
-        session.commit()
+        # Already committed: the request IS stale now, and nothing was written.
         raise ApiError(status.HTTP_409_CONFLICT, result.message, code="stale",
                        live_value=result.current_value)
 
@@ -466,25 +488,70 @@ def _merge_item(request_row: MergeRequest, edit: MemberEdit, person: Person | No
     )
 
 
-def _sync_overlay(session, edits_engine, person_id: int, connection_id: int,
+def _sync_overlay(session, overlay, person_id: int, connection_id: int,
                   table_name: str) -> None:
-    """Make the member's overlay hold exactly their open requests.
+    """Make the member's overlay hold exactly their open and stale requests
+    (§7.3), on a held connection. Rebuilt from the merge queue, the source of
+    truth, rather than patched, so it can never disagree with it."""
+    session.flush()
+    sync_rows_on(overlay, person_id, table_name,
+                 merge_core.overlay_cells(session, person_id, connection_id, table_name))
 
-    Rebuilt from the merge queue, the source of truth, rather than patched --
-    so the overlay can never disagree with what the queue says is pending.
-    """
-    open_cells = session.execute(
-        select(MemberEdit.pk_value, MemberEdit.column_name, MemberEdit.after_value)
-        .join(MergeRequest, MergeRequest.member_edit_id == MemberEdit.id)
-        .where(
-            MemberEdit.person_id == person_id,
-            MemberEdit.connection_id == connection_id,
-            MemberEdit.table_name == table_name,
-            MergeRequest.state == "open",
-        )
-    ).all()
-    sync_rows(edits_engine, person_id, table_name,
-              [(pk, col, val) for pk, col, val in open_cells])
+
+@contextmanager
+def _held(engine):
+    """A hosted transaction left open when the block ends: `_decide` commits
+    it after the record (§7.5 step 1). Anything that leaves the block
+    without that commit rolls it back."""
+    conn = engine.connect()
+    conn.begin()
+    try:
+        yield conn
+    finally:
+        if conn.in_transaction():
+            conn.rollback()
+        conn.close()
+
+
+def _between_commits() -> None:
+    """Nothing. A test replaces it to stop the process between the record's
+    commit and the hosted commit (§14.1, Repair)."""
+
+
+def _decide(session, engines, *hosted) -> None:
+    """§7.5 steps 2 and 3: commit the record -- the decision -- then each
+    hosted transaction. A hosted commit that fails after the decision is
+    repaired at once for this write; at worst the startup repair does it."""
+    session.commit()
+    _between_commits()
+    for conn in hosted:
+        try:
+            conn.commit()
+        except Exception:  # noqa: BLE001 - the decision stands; repair follows
+            log.exception("a hosted commit failed after its record committed; "
+                          "repairing now")
+            repair_core.run(_sessions_of(session), engines)
+
+
+def _sessions_of(session):
+    """A session factory on the same metadata engine, for the repair."""
+    from db.session import SessionFactory  # noqa: PLC0415
+    return SessionFactory(session.get_bind())
+
+
+def _lock_cell(conn, edit: EditRequest) -> str | None:
+    """The cell's value, with its row locked until this transaction ends."""
+    schema = _safe_identifier(edit.schema_name)
+    table = _safe_identifier(edit.table_name)
+    column = _safe_identifier(edit.column_name)
+    key = _safe_identifier(edit.pk_column)
+    # SQLite (the unit tests' stand-in) has no row locks and no FOR UPDATE.
+    lock = " FOR UPDATE" if conn.dialect.name == "postgresql" else ""
+    found = conn.execute(
+        text(f'SELECT "{column}" FROM "{schema}"."{table}" WHERE "{key}" = :pk{lock}'),
+        {"pk": edit.pk_value},
+    ).first()
+    return None if found is None or found[0] is None else str(found[0])
 
 
 def _supersede_open_edit(session, person_id: int, request: EditRequest) -> None:

@@ -35,7 +35,7 @@ import logging
 from dataclasses import dataclass
 from enum import Enum
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -80,23 +80,41 @@ def read_current_value(engine: Engine, edit: MemberEdit) -> str | None:
     return None if row[0] is None else str(row[0])
 
 
-def write_if_unchanged(engine: Engine, req: EditRequest,
-                       expected: str | None) -> bool:
-    """Write `req` only if the cell still holds `expected`, in one statement.
+def write_if_unchanged(conn, req: EditRequest, expected: str | None) -> bool:
+    """Write `req` only if the cell still holds `expected`, in one statement,
+    on an open connection the caller commits (§7.5: after the record).
 
-    True: exactly one row was written and committed. False: the cell had
-    moved (or the row is gone) and nothing was written. More than one row
-    cannot happen on a primary key; if it ever did, the transaction rolls
-    back and this raises.
+    True: exactly one row was written. False: the cell had moved (or the row
+    is gone) and nothing was written. More than one row cannot happen on a
+    primary key; if it ever did, this raises and the caller rolls back.
     """
     statement, params = compose_conditional_update(req, expected)
-    with engine.begin() as conn:
-        result = conn.execute(text(statement), params)
-        if result.rowcount > 1:
-            single = assert_single_row(result.rowcount)
-            # The transaction rolls back on the way out of this block.
-            raise RuntimeError(f"refusing to write: {single.reason}. Nothing was written.")
+    result = conn.execute(text(statement), params)
+    if result.rowcount > 1:
+        single = assert_single_row(result.rowcount)
+        raise RuntimeError(f"refusing to write: {single.reason}. Nothing was written.")
     return result.rowcount == 1
+
+
+def overlay_cells(meta: Session, person_id: int, connection_id: int,
+                  table_name: str) -> list[tuple[str, str, str | None]]:
+    """A member's pending cells for one table: their open and stale requests
+    (§7.3), the newest one for each cell."""
+    found = meta.execute(
+        select(MemberEdit.pk_value, MemberEdit.column_name, MemberEdit.after_value)
+        .join(MergeRequest, MergeRequest.member_edit_id == MemberEdit.id)
+        .where(
+            MemberEdit.person_id == person_id,
+            MemberEdit.connection_id == connection_id,
+            MemberEdit.table_name == table_name,
+            MergeRequest.state.in_(("open", "stale")),
+        )
+        .order_by(MemberEdit.id)
+    ).all()
+    cells: dict[tuple[str, str], str | None] = {}
+    for pk_value, column_name, after_value in found:
+        cells[(str(pk_value), column_name)] = after_value
+    return [(pk, col, val) for (pk, col), val in cells.items()]
 
 
 def as_request(edit: MemberEdit) -> EditRequest:
@@ -111,7 +129,7 @@ def as_request(edit: MemberEdit) -> EditRequest:
 
 def approve(
     meta: Session,
-    write_engine: Engine,
+    write_conn,
     read_engine: Engine,
     merge: MergeRequest,
     edit: MemberEdit,
@@ -119,14 +137,19 @@ def approve(
     decided_by: int,
     org_id: int,
 ) -> MergeResult:
-    """Apply a member's correction to the real table — unless the row moved."""
+    """Apply a member's correction to the real table — unless the row moved.
+
+    The write runs on `write_conn`, left uncommitted: the caller records the
+    decision in speakql_meta, commits it, and only then commits the hosted
+    transaction (§7.5).
+    """
 
     if merge.state != "open":
         return MergeResult(MergeOutcome.NOT_FOUND,
                            f"this request is already {merge.state}")
 
     # --- check and write, one statement (§7.4) --------------------------------
-    if not write_if_unchanged(write_engine, as_request(edit), edit.before_value):
+    if not write_if_unchanged(write_conn, as_request(edit), edit.before_value):
         # Nothing was written. Read what the row says now, for the owner.
         current = read_current_value(read_engine, edit)
         merge.state = "stale"
@@ -151,8 +174,8 @@ def approve(
             current_value=current,
         )
 
-    # Merged and committed on the hosted database. The record follows
-    # (step 5 item 3 reverses this order, §7.5).
+    # Written, not yet committed. The record follows; the caller commits it
+    # first (§7.5).
     row = edit_log.write(meta, edit_log.Change(
         person_id=edit.person_id,
         connection_id=edit.connection_id,

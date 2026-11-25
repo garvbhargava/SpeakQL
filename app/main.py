@@ -31,9 +31,11 @@ from app.rbac import Denied
 from auth import otp
 from auth import routes as auth_routes
 from logs import audit_log
+from core import repair
 from core.llm_client import LLMClient
 from core.schema_retriever import EmbeddingRetriever
 from core.sql_generator import CodeT5Generator
+from db import assertions
 from db.engines import Engines
 from db.session import SessionFactory
 
@@ -56,6 +58,18 @@ async def lifespan(application: FastAPI):
     application.state.settings = settings
     application.state.engines = engines
     application.state.sessions = SessionFactory(engines.meta)
+
+    # Before any traffic (§13.3): the seven privilege assertions, or no start
+    # (§9.4, D14); then the repair that makes every hosted database agree
+    # with speakql_meta (§7.5, step 12). Only PostgreSQL can answer either;
+    # the SQLite stand-in some unit tests use has neither roles nor hosts.
+    if engines.meta.dialect.name == "postgresql":
+        try:
+            assertions.run(settings, engines, application.state.sessions)
+        except assertions.AssertionFailed as exc:
+            log.critical("%s. Not starting.", exc)
+            raise
+        repair.run(application.state.sessions, engines)
     application.state.mailer = Mailer(env=settings.env)
     application.state.limiter = RateLimiter(
         ask_per_hour=settings.rate_ask_per_hour,

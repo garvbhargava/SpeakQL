@@ -614,3 +614,92 @@ def test_apply_anyway_against_a_value_that_moved_again_goes_stale_again(stack, p
     assert again.json()["error"]["code"] == "stale"
     assert again.json()["error"]["live_value"] == "520"
     assert _units(app, connection_id) == 520
+
+
+# ============================================================== repair =====
+# §7.5 and §14.1 "Repair (v6.1)": the record commits first, the hosted
+# database after it. Stopping in between leaves a change the hosted database
+# lacks, and the repair -- run at every startup, before traffic -- applies it,
+# but only onto the recorded before value.
+
+def _latest_edit(app, connection_id: int):
+    with app.state.sessions() as session:
+        return session.execute(text(
+            "SELECT id, before_value, after_value FROM edit_log "
+            "WHERE connection_id = :c ORDER BY id DESC LIMIT 1"
+        ), {"c": connection_id}).one()
+
+
+def _stopped_owner_correction(stack, people, monkeypatch, value: str) -> None:
+    """An owner's correction whose process stops after the record commits
+    and before the hosted commit."""
+    from api import routes_merges  # noqa: PLC0415
+
+    def stop() -> None:
+        raise RuntimeError("stopped between the two commits")
+
+    monkeypatch.setattr(routes_merges, "_between_commits", stop)
+    with pytest.raises(RuntimeError, match="stopped between"):
+        _correct(stack, people, "owner", value)
+    monkeypatch.undo()
+
+
+def test_a_write_stopped_between_its_two_commits_is_repaired(stack, people, monkeypatch):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 600)
+    _stopped_owner_correction(stack, people, monkeypatch, "610")
+
+    assert _units(app, connection_id) == 600, "the hosted database kept an unrecorded change"
+    edit = _latest_edit(app, connection_id)
+    assert (edit.before_value, edit.after_value) == ("600", "610"), "the decision was not recorded"
+
+    report = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id in report.applied
+    assert _units(app, connection_id) == 610
+    again = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id not in again.applied and _units(app, connection_id) == 610
+
+
+def test_repair_flags_a_cell_holding_neither_value_and_changes_nothing(
+        stack, people, monkeypatch):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 600)
+    _stopped_owner_correction(stack, people, monkeypatch, "630")
+    _set_units(app, connection_id, 640)      # changed outside the record
+
+    edit = _latest_edit(app, connection_id)
+    report = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id in report.flagged
+    assert _units(app, connection_id) == 640, "repair overwrote a value it did not record"
+    with app.state.sessions() as session:
+        flagged = session.execute(text(
+            "SELECT count(*) FROM audit_log WHERE action = 'repair.conflict' AND target = :t"
+        ), {"t": f"edit:{edit.id}"}).scalar_one()
+    assert flagged == 1, "flagged once for the owner, not once per startup"
+    repair.run(app.state.sessions, app.state.engines)
+
+
+def test_repair_rebuilds_an_open_requests_missing_overlay_row(stack, people):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+    from db.edits_engine import overlay_table_for  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 700)
+    _correct(stack, people, "member", "701")
+    table = overlay_table_for(people["ids"]["member"], "shipments")
+    engine = app.state.engines.tenants.edits(_connection(app, connection_id))
+    with engine.begin() as conn:
+        conn.execute(text(f"DELETE FROM {table}"))
+
+    repair.run(app.state.sessions, app.state.engines)
+    with engine.connect() as conn:
+        cells = [tuple(r) for r in conn.execute(text(
+            f"SELECT pk_value, column_name, after_value FROM {table}"))]
+    assert (str(SHIPMENT), "units", "701") in cells

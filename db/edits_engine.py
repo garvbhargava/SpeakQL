@@ -69,34 +69,47 @@ def sync_rows(
     table_name: str,
     rows: list[tuple[str, str, str | None]],
 ) -> None:
-    """Make the overlay table hold exactly these pending cells.
+    """Make the overlay table hold exactly these pending cells, committed now.
 
-    `rows` is (pk_value, column_name, after_value), taken from the open merge
-    requests in `speakql_meta` -- the source of truth. Replacing the contents
-    rather than patching them means the overlay can never drift from what the
-    merge queue says is pending: an approved, rejected or stale request simply
-    stops appearing here on the next sync.
+    Used by the startup repair (§7.5). A correction uses `sync_rows_on`, so
+    the overlay commits only after speakql_meta has recorded the decision.
+    """
+    with engine.begin() as conn:
+        sync_rows_on(conn, person_id, table_name, rows)
+
+
+def sync_rows_on(
+    conn,
+    person_id: int,
+    table_name: str,
+    rows: list[tuple[str, str, str | None]],
+) -> None:
+    """The same, on an open connection the caller commits (§7.5 step 3).
+
+    `rows` is (pk_value, column_name, after_value), taken from the member's
+    open and stale requests in `speakql_meta` -- the source of truth (§7.3).
+    Replacing the contents rather than patching them means the overlay can
+    never drift from what the merge queue says: a merged or rejected request
+    simply stops appearing here on the next sync.
     """
     table = overlay_table_for(person_id, table_name)
-
-    with engine.begin() as conn:
-        conn.execute(text(
-            f"CREATE TABLE IF NOT EXISTS {table} ("
-            " pk_value TEXT NOT NULL,"
-            " column_name TEXT NOT NULL,"
-            " after_value TEXT,"
-            " PRIMARY KEY (pk_value, column_name))"
-        ))
-        # The table's owner may grant read on it. This is the only privilege
-        # the read role gains from an overlay, and it is read-only.
-        conn.execute(text(f"GRANT SELECT ON {table} TO {READ_ROLE}"))
-        conn.execute(text(f"DELETE FROM {table}"))
-        for pk_value, column_name, after_value in rows:
-            conn.execute(
-                text(f"INSERT INTO {table} (pk_value, column_name, after_value) "
-                     "VALUES (:pk, :col, :val)"),
-                {"pk": str(pk_value), "col": _ident(column_name), "val": after_value},
-            )
+    conn.execute(text(
+        f"CREATE TABLE IF NOT EXISTS {table} ("
+        " pk_value TEXT NOT NULL,"
+        " column_name TEXT NOT NULL,"
+        " after_value TEXT,"
+        " PRIMARY KEY (pk_value, column_name))"
+    ))
+    # The table's owner may grant read on it. This is the only privilege
+    # the read role gains from an overlay, and it is read-only.
+    conn.execute(text(f"GRANT SELECT ON {table} TO {READ_ROLE}"))
+    conn.execute(text(f"DELETE FROM {table}"))
+    for pk_value, column_name, after_value in rows:
+        conn.execute(
+            text(f"INSERT INTO {table} (pk_value, column_name, after_value) "
+                 "VALUES (:pk, :col, :val)"),
+            {"pk": str(pk_value), "col": _ident(column_name), "val": after_value},
+        )
 
     log.info("overlay %s now holds %d pending cell%s", table, len(rows),
              "" if len(rows) == 1 else "s")

@@ -45,6 +45,9 @@ class Action(str, Enum):
     MERGE_APPROVED = "merge.approved"
     MERGE_REJECTED = "merge.rejected"
     MERGE_STALE = "merge.stale"
+    # the startup repair (§7.5, §13.3 step 12)
+    REPAIR_APPLIED = "repair.applied"
+    REPAIR_CONFLICT = "repair.conflict"
     # things people tried
     CROSS_ORG_ATTEMPT = "security.cross_org_attempt"
     OBJECT_ACCESS_DENIED = "security.object_denied"

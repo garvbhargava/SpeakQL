@@ -566,3 +566,38 @@ def test_a_copy_of_the_template_starts_with_the_hosted_grants():
         with uploads.connect() as conn:
             conn.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
         uploads.dispose()
+
+
+# ---------------------------------------------------- at startup (D14) ----
+def test_the_api_checks_the_seven_assertions_before_it_starts():
+    """§9.4 "at every startup": the same seven, asked of the catalog with each
+    runtime role's own login, by the module the API runs before it serves."""
+    _dsn("META_DSN")
+    from app.config import load  # noqa: PLC0415
+    from db import assertions  # noqa: PLC0415
+    from db.engines import Engines  # noqa: PLC0415
+    from db.session import SessionFactory  # noqa: PLC0415
+
+    settings = load()
+    engines = Engines(settings)
+    try:
+        assertions.run(settings, engines, SessionFactory(engines.meta))
+    finally:
+        engines.dispose()
+
+
+def test_a_failing_assertion_stops_the_api_from_starting(monkeypatch):
+    """D14: if any one fails, the API does not start, and says which."""
+    _dsn("META_DSN")
+    from fastapi.testclient import TestClient  # noqa: PLC0415
+
+    from app.main import app  # noqa: PLC0415
+    from db import assertions  # noqa: PLC0415
+
+    def fail(*_args, **_kwargs):
+        raise assertions.AssertionFailed("privilege assertion 2 (§9.4) failed: probe")
+
+    monkeypatch.setattr(assertions, "run", fail)
+    with pytest.raises(assertions.AssertionFailed, match="assertion 2"):
+        with TestClient(app):
+            pass
