@@ -16,10 +16,12 @@ import { useSession } from './SessionContext.jsx'
 import Loading from '../components/Loading.jsx'
 
 export default function RoleGuard({ role, children }) {
-  const { signedIn, isOwner, loading } = useSession()
+  const { signedIn, pending, isOwner, loading } = useSession()
 
   if (loading) return <Loading label="Checking what you can see" />
   if (!signedIn) return <Navigate to="/sign-in" replace />
+  // Waiting for the owner's approval (§3.4): the one screen there is.
+  if (pending) return <Navigate to="/waiting" replace />
   if (role === 'owner' && !isOwner) return <Navigate to="/ask" replace />
 
   return children

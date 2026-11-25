@@ -63,7 +63,9 @@ export function SessionProvider({ children }) {
     setLoading(true)
     try {
       const who = await api.auth.me()
-      const list = await api.connections.list()
+      // A pending member (§3.4: joined by domain, waiting for the owner's
+      // approval) may read /me and nothing else, so nothing else is asked.
+      const list = who.person.state === 'pending' ? [] : await api.connections.list()
       setMe(who)
       setConnections(list)
       setConnectionId((current) => (list.some((c) => c.id === current) ? current : (list[0]?.id ?? null)))
@@ -75,6 +77,14 @@ export function SessionProvider({ children }) {
       setLoading(false)
     }
   }, [forget])
+
+  // After a database is registered or uploaded: the list again, without the
+  // loading state, so the screen that asked keeps what it shows.
+  const refreshConnections = useCallback(async () => {
+    const list = await api.connections.list()
+    setConnections(list)
+    return list
+  }, [])
 
   useEffect(() => {
     // No stored token means no round trip: the sign-in screen paints at once
@@ -97,6 +107,7 @@ export function SessionProvider({ children }) {
       me,
       loading,
       signedIn: Boolean(me),
+      pending: me?.person?.state === 'pending',
       person: me?.person ?? null,
       organisation: me?.organisation ?? null,
       isOwner: me?.person?.product_role === 'owner',
@@ -108,11 +119,12 @@ export function SessionProvider({ children }) {
       personaLocked,
       setPersona: setChosenPersona,
       afterSignIn: load,
+      refreshConnections,
       signOut,
       theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
     }
-  }, [me, loading, connections, connectionId, chosenPersona, theme, load, signOut])
+  }, [me, loading, connections, connectionId, chosenPersona, theme, load, refreshConnections, signOut])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }

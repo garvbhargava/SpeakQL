@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import useAnswerStream from '../../hooks/useAnswerStream.js'
 import { KINDS } from '../../api/errors.js'
 import { clockAfter } from '../../screens/ask/answer.js'
 import Ladder from './Ladder.jsx'
 import AnswerCard from './AnswerCard.jsx'
 import Strip from '../Strip.jsx'
+import { Correction } from './Gaps.jsx'
 
 /**
  * One question and its answer, as it streams. The question is asked once,
@@ -14,6 +15,13 @@ import Strip from '../Strip.jsx'
 export default function Turn({ request, persona, onDone }) {
   const { state, start, choose, retry } = useAnswerStream()
   const reported = useRef(null)
+  // Corrections made from this answer. After each one the answer is asked
+  // again (D10: no rerun route), so it recalculates on screen.
+  const [edits, setEdits] = useState([])
+  const corrected = (item) => {
+    setEdits((list) => [...list, { ...item, key: list.length }])
+    start(request)
+  }
 
   useEffect(() => {
     start(request)
@@ -56,9 +64,14 @@ export default function Turn({ request, persona, onDone }) {
             persona={persona}
             onChoose={status === 'done' ? choose : undefined}
             choosing={status === 'streaming'}
+            onCorrected={corrected}
           />
         </div>
       )}
+
+      {edits.map((item) => (
+        <Correction key={item.key} item={item} onUndone={() => start(request)} />
+      ))}
 
       {status === 'failed' && error && <Failure error={error} onRetry={retry} />}
     </section>

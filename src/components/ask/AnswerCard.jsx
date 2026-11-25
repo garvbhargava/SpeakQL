@@ -4,6 +4,7 @@ import SealBand, { READOUT_NOTE } from '../SealBand.jsx'
 import Chip from '../Chip.jsx'
 import Strip from '../Strip.jsx'
 import Chart from './Chart.jsx'
+import Gaps from './Gaps.jsx'
 import { columnsOf, explanationOf, formatCell, isIncompleteColumn, outcomeOf } from '../../screens/ask/answer.js'
 
 /**
@@ -20,7 +21,7 @@ import { columnsOf, explanationOf, formatCell, isIncompleteColumn, outcomeOf } f
  * Workbench and Readout differ only in the chart and the confidence (A2).
  * Every row is shown in both. No SQL anywhere: no event carries any (A1).
  */
-export default function AnswerCard({ terminal, done, persona, onChoose, choosing = false }) {
+export default function AnswerCard({ terminal, done, persona, onChoose, choosing = false, onCorrected }) {
   const outcome = outcomeOf(terminal)
   const latencyMs = done?.latency_ms
   const { payload } = terminal
@@ -32,7 +33,7 @@ export default function AnswerCard({ terminal, done, persona, onChoose, choosing
       data-outcome={outcome}
     >
       {terminal.type === 'answer' && (
-        <Answer answer={payload} outcome={outcome} persona={persona} latencyMs={latencyMs} messageId={done?.message_id} />
+        <Answer answer={payload} outcome={outcome} persona={persona} latencyMs={latencyMs} messageId={done?.message_id} onCorrected={onCorrected} />
       )}
       {terminal.type === 'blocked' && <Blocked blocked={payload} latencyMs={latencyMs} />}
       {terminal.type === 'clarification' && (
@@ -47,7 +48,7 @@ export default function AnswerCard({ terminal, done, persona, onChoose, choosing
 
 // --------------------------------------------------------------- answer --
 
-function Answer({ answer, outcome, persona, latencyMs, messageId }) {
+function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected }) {
   const { seal, incomplete, rows } = answer
   const workbench = persona === 'workbench'
   const explanation = explanationOf(answer)
@@ -107,7 +108,11 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
 
         {workbench && <Chart chart={answer.chart} rows={rows} />}
 
-        <Rows rows={rows} truncated={answer.truncated} incomplete={incomplete} />
+        <Rows rows={rows} truncated={answer.truncated} incomplete={incomplete} pendingCells={answer.pending_cells} />
+
+        {incomplete?.rows && (
+          <Gaps incomplete={incomplete} pendingCells={incomplete.pending_cells} onCorrected={onCorrected} />
+        )}
 
         {explanation && (
           <p className="text-body leading-prose mt-0 mb-16 max-w-measure" data-testid="explanation">
@@ -121,7 +126,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId }) {
   )
 }
 
-function Rows({ rows, truncated, incomplete }) {
+function Rows({ rows, truncated, incomplete, pendingCells = [] }) {
   const columns = columnsOf(rows)
   // A column of numbers is right-aligned, heading and cells alike (mockup).
   const numeric = (c) => rows.some((r) => typeof r[c] === 'number')
@@ -159,10 +164,13 @@ function Rows({ rows, truncated, incomplete }) {
                   {columns.map((c) => {
                     const value = formatCell(row[c], c)
                     const numeric = typeof row[c] === 'number'
+                    // §7.3, D10 gap 2: the member's own pending value, in purple.
+                    const pending = pendingCells.some((p) => p.row === i && p.column === c)
                     return (
                       <td
                         key={c}
-                        className={`px-12 py-7 border-b border-rule whitespace-nowrap ${numeric ? 'font-mono text-right tabular-nums' : ''}`}
+                        className={`px-12 py-7 border-b border-rule whitespace-nowrap ${numeric ? 'font-mono text-right tabular-nums' : ''} ${pending ? 'text-pending font-medium' : ''}`}
+                        data-pending={pending || undefined}
                       >
                         {value ??
                           // A gap (§7.1) is a missing value in the column the

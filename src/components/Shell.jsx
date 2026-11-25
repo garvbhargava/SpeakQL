@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../session/SessionContext.jsx'
 import Brand from './Brand.jsx'
 import Chip from './Chip.jsx'
@@ -8,11 +9,11 @@ import Chip from './Chip.jsx'
  * session, which comes from the API: who you are, your organisation, and
  * the databases you may ask.
  *
- * Step 4a has one screen, Ask; the navigator grows the mockup's other
- * screens in step 4b.
+ * The navigator holds the screens this person may open: an owner's
+ * organisation screens first, as in the mockup, then Ask.
  */
 export default function Shell({ title, context, right, children, footer }) {
-  const { person, organisation, connections, connectionId, setConnectionId, signOut, theme, toggleTheme } =
+  const { person, organisation, isOwner, connections, connectionId, setConnectionId, signOut, theme, toggleTheme } =
     useSession()
 
   return (
@@ -37,16 +38,14 @@ export default function Shell({ title, context, right, children, footer }) {
         )}
 
         <nav className="flex-auto overflow-y-auto py-8">
-          <button
-            type="button"
-            aria-current="true"
-            className="flex items-center gap-10 w-full px-16 py-8 text-body text-left border-l-2 border-l-ink bg-sunk font-semibold"
-          >
-            <span className="w-15 flex-none grid place-items-center text-ink2" aria-hidden="true">
-              ○
-            </span>
-            Ask
-          </button>
+          {isOwner && <NavHead>Your organisation</NavHead>}
+          {isOwner && <NavItem to="/databases" icon="▤">Databases</NavItem>}
+          {isOwner && <NavItem to="/people" icon="◎">People and access</NavItem>}
+          {isOwner && <NavHead>Data quality</NavHead>}
+          {isOwner && <NavItem to="/merges" icon="⑂">Merge requests</NavItem>}
+          {isOwner && <NavHead>Use the product</NavHead>}
+          <NavItem to="/ask" icon="○">Ask</NavItem>
+          {!isOwner && <NavItem to="/merges" icon="⑂">Your corrections</NavItem>}
 
           <div className="flex justify-between font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 px-16 pt-12 pb-5">
             <span>Databases</span>
@@ -140,4 +139,33 @@ function initials(text) {
   const name = String(text).split('@')[0]
   const parts = name.split(/[\s._-]+/).filter(Boolean)
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase()
+}
+
+function NavHead({ children }) {
+  return (
+    <div className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 px-16 pt-12 pb-5">{children}</div>
+  )
+}
+
+function NavItem({ to, icon, children, count }) {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const here = pathname === to
+  return (
+    <button
+      type="button"
+      aria-current={here ? 'page' : undefined}
+      onClick={() => navigate(to)}
+      className={
+        'flex items-center gap-10 w-full px-16 py-8 text-body text-left border-l-2 hover:bg-sunk ' +
+        (here ? 'border-l-ink bg-sunk font-semibold' : 'border-l-transparent')
+      }
+    >
+      <span className="w-15 flex-none grid place-items-center text-ink2" aria-hidden="true">
+        {icon}
+      </span>
+      {children}
+      {count ? <span className="ml-auto font-mono text-meta text-ink3">{count}</span> : null}
+    </button>
+  )
 }

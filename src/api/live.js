@@ -89,7 +89,14 @@ export const connections = {
 }
 
 export const datasets = {
-  preview: (file) => post('/api/datasets/preview', form({ file })),
+  /** {columns, inferred_types, suggested_name, warnings}; PROPOSED (step 5,
+   *  gaps 13 and 14): with a destination, also the name it would create and
+   *  why it would be refused, before anything is created. */
+  preview: (file, destination = null) =>
+    post(
+      '/api/datasets/preview',
+      form(destination ? { file, destination: JSON.stringify(destination) } : { file }),
+    ),
   /** `destination` = {mode: 'new'|'existing', connection_id?, database_name?,
    *  table_name}, sent as a JSON string beside the file (§8.2). */
   upload: (file, destination) =>
@@ -140,8 +147,15 @@ export const corrections = {
   undo: (editId, note = null) =>
     post('/api/rows/undo', note ? { edit_id: editId, note } : { edit_id: editId }),
   merges: () => get('/api/merges'),
-  resolve: (mergeId, decision, reason = null) =>
-    post(`/api/merges/${mergeId}/resolve`, reason ? { decision, reason } : { decision }),
+  /** `liveValue`, with apply_anyway only (D16): the "is now" value the owner
+   *  was shown; the new request is raised against it, and goes stale again
+   *  if the row has moved since. */
+  resolve: (mergeId, decision, { reason = null, liveValue } = {}) =>
+    post(`/api/merges/${mergeId}/resolve`, {
+      decision,
+      ...(reason ? { reason } : {}),
+      ...(decision === 'apply_anyway' ? { live_value: liveValue ?? null } : {}),
+    }),
 }
 
 // ------------------------------------------------------------- meta --
