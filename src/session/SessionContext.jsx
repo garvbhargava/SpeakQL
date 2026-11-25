@@ -78,6 +78,14 @@ export function SessionProvider({ children }) {
     }
   }, [forget])
 
+  // After a database is registered or uploaded: the list again, without the
+  // loading state, so the screen that asked keeps what it shows.
+  const refreshConnections = useCallback(async () => {
+    const list = await api.connections.list()
+    setConnections(list)
+    return list
+  }, [])
+
   useEffect(() => {
     // No stored token means no round trip: the sign-in screen paints at once
     // instead of after a doomed request.
@@ -111,11 +119,12 @@ export function SessionProvider({ children }) {
       personaLocked,
       setPersona: setChosenPersona,
       afterSignIn: load,
+      refreshConnections,
       signOut,
       theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
     }
-  }, [me, loading, connections, connectionId, chosenPersona, theme, load, signOut])
+  }, [me, loading, connections, connectionId, chosenPersona, theme, load, refreshConnections, signOut])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }

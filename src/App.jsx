@@ -4,6 +4,7 @@ import SignIn from './screens/SignIn.jsx'
 import SignUp from './screens/SignUp.jsx'
 import Waiting from './screens/Waiting.jsx'
 import Ask from './screens/Ask.jsx'
+import Databases from './screens/Databases.jsx'
 
 /** One route per screen, each behind the role guard that mirrors the
  *  server's (Spec §24). Step 4b adds the mockup's other screens, in the
@@ -21,6 +22,14 @@ export default function App() {
         element={
           <RoleGuard>
             <Ask />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="/databases"
+        element={
+          <RoleGuard role="owner">
+            <Databases />
           </RoleGuard>
         }
       />
