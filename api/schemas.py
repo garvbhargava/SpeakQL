@@ -292,6 +292,11 @@ class PreviewOut(Model):
     inferred_types: list[str]
     suggested_name: str
     warnings: list[str]
+    # D10, gaps 13 and 14: the row count before loading; with a destination,
+    # the final "<database>.<table>" and why it would be refused, or null.
+    row_count: int
+    created_object: str | None = None
+    refused: str | None = None
 
 
 class Destination(Model):

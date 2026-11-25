@@ -35,7 +35,7 @@ from db.entities import AccessGrant, Connection, EditableTable, SchemaColumn
 from db.host_guard import check_host, external_url, pin
 from db.introspect import introspect
 from db.privileges import account_can_write
-from db.tenant_engine import ConnectionUnavailable
+from db.tenant_engine import ConnectionUnavailable, is_hosted
 from logs import audit_log
 
 log = logging.getLogger("speakql.connections")
@@ -70,7 +70,7 @@ def connection_item(session, connection: Connection, db_role: str) -> schemas.Co
         origin=ORIGIN[connection.kind],  # type: ignore[arg-type]
         table_count=tables, row_count=None,
         db_role=db_role,  # type: ignore[arg-type]
-        editable=(connection.kind == "internal" and db_role == "analyst"
+        editable=(is_hosted(connection) and db_role == "analyst"
                   and open_table is not None),
     )
 
@@ -225,7 +225,7 @@ def schemas_for(connection) -> tuple[str, ...] | None:
     """An uploaded connection's tables live in its organisation's own schema
     inside a database every organisation's uploads share. Introspecting any
     wider would put another organisation's table names in this registry."""
-    if connection.kind == "uploaded":
+    if connection.kind == "uploaded" and not is_hosted(connection):
         return (f"org_{connection.org_id}",)
     return None
 

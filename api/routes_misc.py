@@ -19,6 +19,7 @@ from app.object_access import (
     own_threads, resolve_message, resolve_person, resolve_thread,
 )
 from app.rbac import resolve_connection
+from db.tenant_engine import is_hosted
 from db.entities import EditableTable, Feedback, Message, SchemaColumn
 
 log = logging.getLogger("speakql.misc")
@@ -96,9 +97,8 @@ def schema(connection_id: int, principal: PrincipalDep,
         for r in session.scalars(select(EditableTable).where(
             EditableTable.connection_id == connection_id))
     }
-    # Uploads are not yet correctable: item 4 of step 5 makes them hosted
-    # (gap 6), and this line with it.
-    hosted = granted.connection.kind == "internal"
+    # Every hosted database is correctable, uploads included (§8.1, gap 6).
+    hosted = is_hosted(granted.connection)
 
     def why_not(key) -> str | None:
         """Why this table cannot be corrected by this person, or None (D10,

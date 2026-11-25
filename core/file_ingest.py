@@ -56,6 +56,10 @@ class IngestPlan:
         return [c for c in self.columns if c.fell_back]
 
 
+# §8.2 Register: "a primary key is added (_row_id) so the table is editable".
+ROW_ID = "_row_id"
+
+
 def sniff(raw: bytes) -> tuple[str, str]:
     """Delimiter and encoding, read from the file itself.
 
@@ -189,7 +193,7 @@ def plan(raw: bytes, *, table_name: str) -> IngestPlan:
             break
         sample.append(row)
 
-    taken: set[str] = set()
+    taken: set[str] = {ROW_ID}       # the key the load adds (§8.2)
     columns: list[ColumnPlan] = []
     warnings: list[str] = []
 
@@ -278,7 +282,7 @@ def create_table_sql(schema: str, plan: IngestPlan) -> str:
     )
     return (
         f'CREATE TABLE "{schema}"."{plan.table_name}" (\n'
-        f"    id bigserial PRIMARY KEY,\n"
+        f"    {ROW_ID} bigserial PRIMARY KEY,\n"
         f"    {columns}\n"
         f");"
     )

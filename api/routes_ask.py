@@ -71,7 +71,7 @@ from db.entities import (
     Clarification, Connection, EditableTable, MemberEdit, MergeRequest, Message,
     SchemaColumn, Thread,
 )
-from db.tenant_engine import ConnectionUnavailable
+from db.tenant_engine import ConnectionUnavailable, is_hosted
 from logs import audit_log, query_log
 from logs.query_log import Outcome
 
@@ -79,7 +79,7 @@ log = logging.getLogger("speakql.ask")
 
 # A member's pending cells are those of their requests in these states: they
 # are laid over their answers, and marked in them (section 7.3).
-PENDING_STATES = ("open",)
+PENDING_STATES = ("open", "stale")   # §7.3: the overlay holds both
 
 # How many of an incomplete answer's excluded rows are sent (D10, gap 1);
 # `excluded_rows` is always the full count.
@@ -762,7 +762,7 @@ def _pending_cells(session, principal, connection) -> dict[str, tuple[str, froze
     """The caller's own pending cells on this connection, per table: the
     table's key column, and each (key value, column) with a pending value.
     The same requests the overlay is built from (PENDING_STATES)."""
-    if principal.is_owner or connection.kind != "internal":
+    if principal.is_owner or not is_hosted(connection):
         return {}
     cells: dict[str, tuple[str, set]] = {}
     for table, key, value, column in session.execute(
@@ -889,7 +889,7 @@ def _member_overlays(session, principal, connection) -> dict[str, OverlaySpec]:
     and nobody's answers ever include somebody else's overlay, because the
     overlay table is named from the caller's own person id.
     """
-    if principal.is_owner or connection.kind != "internal":
+    if principal.is_owner or not is_hosted(connection):
         return {}
 
     pending = session.execute(

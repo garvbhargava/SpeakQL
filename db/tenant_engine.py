@@ -23,7 +23,9 @@ question was about. One check is one point of failure.
 Three kinds of connection:
 
     internal   a warehouse on this server -- the seeded demo warehouses
-    uploaded   the organisation's own schema inside speakql_uploads
+    uploaded   a hosted database an upload created, a copy of speakql_template
+               (§8.2) -- or, from before step 5, the organisation's own schema
+               inside the old shared speakql_uploads database
     external   an owner-registered database, reached with its own credentials,
                which are read-only by construction (registration refuses an
                account that can write)
@@ -42,6 +44,18 @@ from db.crypto import CredentialError, unseal
 from db.host_guard import HostRefused, external_url, pin
 
 log = logging.getLogger("speakql.tenant")
+
+
+LEGACY_UPLOADS_DB = "speakql_uploads"
+
+
+def is_hosted(connection) -> bool:
+    """A database SpeakQL hosts (§8.1): correctable, with overlays. The
+    seeded warehouses, and every database an upload created. Not an external
+    database, and not the old shared uploads database, which only held
+    schemas."""
+    return connection.kind == "internal" or (
+        connection.kind == "uploaded" and connection.database_name != LEGACY_UPLOADS_DB)
 
 
 class WriteNotSupported(RuntimeError):
@@ -91,7 +105,7 @@ class TenantEngines:
         write -- registration refuses one that can -- so a correction there is
         impossible by design rather than by omission.
         """
-        if connection.kind != "internal":
+        if not is_hosted(connection):
             raise WriteNotSupported(
                 "corrections are available on this server's warehouses only. "
                 "This database was registered read-only, and SpeakQL will not "
@@ -104,7 +118,7 @@ class TenantEngines:
 
     def edits(self, connection) -> Engine:
         """Member overlays live beside the warehouse they overlay."""
-        if connection.kind != "internal":
+        if not is_hosted(connection):
             raise WriteNotSupported(
                 "pending corrections are available on this server's "
                 "warehouses only"
@@ -116,14 +130,14 @@ class TenantEngines:
 
     def expected_database(self, connection) -> str:
         """What `current_database()` must return for this connection."""
-        if connection.kind == "uploaded":
+        if connection.kind == "uploaded" and not is_hosted(connection):
             return self._uploads_db
         return connection.database_name
 
     # -- internals -------------------------------------------------------------
 
     def _read_url(self, connection):
-        if connection.kind == "internal":
+        if is_hosted(connection):
             return self._ro.set(database=connection.database_name)
         if connection.kind == "uploaded":
             return self._ro.set(database=self._uploads_db)

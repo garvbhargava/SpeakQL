@@ -66,8 +66,11 @@ CONTRACT: dict[tuple[str, str], tuple] = {
                                           "db_role", "editable"}]),
     ("POST", "/api/connections"): ({"name", "host", "port", "database", "user", "password"},
                                    {"connection", "checks"}),
-    ("POST", "/api/datasets/preview"): ({"file"}, {"columns", "inferred_types",
-                                                   "suggested_name", "warnings"}),
+    ("POST", "/api/datasets/preview"): ({"file", "destination"},           # D10, gap 14
+                                        {"columns", "inferred_types",
+                                         "suggested_name", "warnings",
+                                         "row_count",                       # D10, gap 13
+                                         "created_object", "refused"}),     # D10, gap 14
     ("POST", "/api/datasets"): ({"file", "destination"}, {"dataset", "created_object",
                                                           "rows_loaded", "type_report",
                                                           "reindexed"}),
