@@ -46,7 +46,8 @@ class ChartSpec:
 _NUMERIC_TYPES = (int, float, decimal.Decimal)
 _TEMPORAL_TYPES = (dt.date, dt.datetime)
 
-MAX_BAR_CATEGORIES = 25
+# §4.2: "One category (up to 12) and one number: Bar". Above it, table only.
+MAX_BAR_CATEGORIES = 12
 
 
 def choose(columns: list[str], rows: list[tuple]) -> ChartSpec:

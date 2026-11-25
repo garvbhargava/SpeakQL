@@ -463,6 +463,59 @@ def null_companion(sql: str) -> tuple[str, str] | None:
     return companion.sql(dialect=DIALECT), _column_label(tree, target)
 
 
+def null_rows(sql: str, columns: list[str], key: str | None, limit: int) -> str | None:
+    """The rows behind null_companion's count, themselves (§4.4 "cells to
+    fill", §7.1; D10, gap 1): the statement's FROM, JOINs and WHERE, the
+    aggregated column IS NULL, and `columns` of the table that column belongs
+    to, in `key` order, at most `limit` of them.
+
+    None when the answer is not a single aggregate over a plain column, or
+    when the column's table cannot be told apart. A rewrite, not a safety
+    rule: the caller validates it with validate() before it runs.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read=DIALECT)
+    except Exception:
+        return None
+    if not isinstance(tree, exp.Select) or not columns:
+        return None
+    aggregates = [
+        node for projection in tree.expressions
+        for node in projection.find_all(*_NULL_SKIPPING)
+    ]
+    if len(aggregates) != 1:
+        return None
+    target = aggregates[0].this
+    if isinstance(target, exp.Distinct):
+        target = target.expressions[0] if len(target.expressions) == 1 else None
+    if not isinstance(target, exp.Column) or not target.name:
+        return None
+
+    qualifier = target.table or ""
+    if not qualifier:
+        tables = list(tree.find_all(exp.Table))
+        if len(tables) != 1:
+            return None
+        qualifier = tables[0].alias_or_name
+
+    rows = tree.copy()
+    for arg in ("group", "having", "order", "limit", "offset", "distinct",
+                "qualify", "windows"):
+        rows.set(arg, None)
+    # Column names from the registry are quoted (a column may be a reserved
+    # word); the qualifier is written as the statement wrote it, so Postgres
+    # folds both the same way.
+    def named(column: str) -> exp.Column:
+        return exp.Column(this=exp.to_identifier(column, quoted=True),
+                          table=exp.to_identifier(qualifier))
+
+    rows.set("expressions", [named(name) for name in columns])
+    rows = rows.where(exp.Is(this=target.copy(), expression=exp.Null()))
+    if key:
+        rows = rows.order_by(named(key))
+    return rows.limit(limit).sql(dialect=DIALECT)
+
+
 def _column_label(tree: exp.Select, column: exp.Column) -> str:
     """"orders.amount" for o.amount, resolving the alias to the real table."""
     aliases: dict[str, str] = {}

@@ -292,6 +292,11 @@ class PreviewOut(Model):
     inferred_types: list[str]
     suggested_name: str
     warnings: list[str]
+    # D10, gaps 13 and 14: the row count before loading; with a destination,
+    # the final "<database>.<table>" and why it would be refused, or null.
+    row_count: int
+    created_object: str | None = None
+    refused: str | None = None
 
 
 class Destination(Model):
@@ -335,10 +340,19 @@ class SchemaColumnOut(Model):
 
 
 class SchemaTable(Model):
+    """`primary_key` is the column every correction names (null when the
+    table has none, or when a viewer cannot see it). `not_editable_because`
+    says why `editable` is false, and is null exactly when it is true (D10,
+    gaps 4 and 5)."""
+
     name: str
     columns: list[SchemaColumnOut]
     is_public: bool
     editable: bool
+    primary_key: str | None = None
+    read_only: bool = False
+    not_editable_because: Literal["external", "read_only", "no_primary_key",
+                                  "viewer"] | None = None
 
 
 class SchemaOut(Model):
@@ -369,6 +383,14 @@ class ThreadOut(Model):
     id: int
     title: str
     updated_at: dt.datetime
+    connection_id: int | None = None   # the database it asks (D10, gap 9)
+
+
+class StoredOutcome(Model):
+    """The terminal event a turn ended with, as it was sent."""
+
+    event: str
+    data: dict[str, Any]
 
 
 class MessageOut(Model):
@@ -378,8 +400,9 @@ class MessageOut(Model):
     id: int
     question: str
     resolved_question: str | None
-    answer: dict | None
+    answer: StoredOutcome | None
     created_at: dt.datetime
+    latency_ms: int | None = None      # what `done` said (D10, gap 10)
 
 
 class ThreadDetail(Model):
@@ -436,12 +459,27 @@ class Seal(Model):
     truncated: bool
 
 
+class PendingCell(Model):
+    """A cell showing the caller's own pending correction: `row` indexes the
+    rows it sits in (D10, gap 2)."""
+
+    row: int
+    column: str
+
+
 class Incomplete(Model):
     """Rows left out of an aggregate because the value it needed was
-    missing: how many, and which column."""
+    missing: how many, and which column (`table.column`). `rows` are those
+    rows themselves, key included, so each missing cell can take a value;
+    at most 100 of them, while `excluded_rows` stays the full count (D10,
+    gap 1)."""
 
     excluded_rows: int
     column: str
+    table: str | None = None
+    pk_column: str | None = None
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    pending_cells: list[PendingCell] = Field(default_factory=list)
 
 
 class ChartOut(Model):
@@ -462,6 +500,7 @@ class AnswerEvent(Model):
     chart: ChartOut | None = None
     explanation: str
     seal: Seal
+    pending_cells: list[PendingCell] = Field(default_factory=list)   # D10, gap 2
 
 
 class ErrorEvent(Model):
@@ -531,11 +570,22 @@ class MergeItem(Model):
     member: MemberRef
     state: Literal["open", "merged", "rejected", "stale"]
     raised_at: dt.datetime
+    # D10, gaps 7 and 8: the corrected cell and its database, and the decision.
+    column: str
+    pk_column: str
+    pk_value: str
+    connection_id: int
+    connection_name: str
+    reason: str | None = None
+    decided_at: dt.datetime | None = None
 
 
 class ResolveIn(Model):
     decision: Literal["approve", "reject", "apply_anyway"]
     reason: str | None = Field(default=None, max_length=500)
+    # Decision D16: required with apply_anyway -- the live value the owner was
+    # shown. The fresh request is raised against it (§7.4 step 4).
+    live_value: str | None = Field(default=None, max_length=10_000)
 
 
 class ResolveOut(Model):

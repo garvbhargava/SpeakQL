@@ -1,11 +1,12 @@
--- SpeakQL · the five database roles (Backend Plan §5.1)
+-- SpeakQL · the database roles (§9.2): five runtime roles, beside speakql_owner
 --
--- Run once, as speakql_owner, by scripts/bootstrap.sh.
+-- Run as speakql_owner by scripts/bootstrap.sh, on every run: each statement
+-- is safe to repeat, so it also brings an existing database up to date.
 --
 -- The read path holds no write privilege of any kind. Every write in the system
 -- goes through one path that is validated, scoped to a single primary key,
 -- restricted to tables the owner marked editable, and written to the edit log.
--- tests/test_privileges.py asserts all six of those facts against a live
+-- tests/test_privileges.py asserts the seven facts of §9.4 against a live
 -- database; if you change anything here, that file is what tells you.
 
 \set ON_ERROR_STOP on
@@ -52,13 +53,23 @@ ALTER ROLE speakql_app         PASSWORD :'app_password';
 ALTER ROLE speakql_ro          NOCREATEDB NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
 ALTER ROLE speakql_write       NOCREATEDB NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
 ALTER ROLE speakql_edits_rw    NOCREATEDB NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
-ALTER ROLE speakql_upload_ddl  NOCREATEDB NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
 ALTER ROLE speakql_app         NOCREATEDB NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
+-- The one exception (§9.2): file ingestion may create a database, as a copy of
+-- speakql_template, when the owner uploads into a new one. It still creates
+-- no role, and is no superuser.
+ALTER ROLE speakql_upload_ddl  CREATEDB   NOCREATEROLE NOSUPERUSER NOBYPASSRLS;
+
+-- §9.4.1: every transaction of the read role is read-only at the server, not
+-- only when the client asks for it. A session can still turn it off, but no
+-- code path does, and the role holds no write grant either.
+ALTER ROLE speakql_ro SET default_transaction_read_only = on;
 
 -- ------------------------------------------------------------ databases ----
 -- speakql_meta   the application's own data, owned by the API
 -- northwind_dw   the seeded customer warehouse
 -- harbor_dw      a second tenant, because isolation cannot be tested with one
 -- speakql_uploads  tables created from uploaded files
+-- speakql_template the empty hosted database every hosted one is copied from
+--                  (§9.1; sql/30_template.sql prepares it)
 
 SELECT 'databases are created by bootstrap.sh before this file runs' AS note;

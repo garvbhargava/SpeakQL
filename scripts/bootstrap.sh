@@ -4,13 +4,27 @@
 # Runs as speakql_owner, which is the ONLY place that DSN is used. The API
 # cannot load it: config.py defines no field for it.
 #
-#   ./scripts/bootstrap.sh          bootstrap against SPEAKQL_OWNER_DSN
-#   make bootstrap                  the same, inside the compose network
+#   ./scripts/bootstrap.sh            bootstrap against SPEAKQL_OWNER_DSN
+#   ./scripts/bootstrap.sh --no-seed  the same, but never reseeds (see below)
+#   make bootstrap                    the first, inside the compose network
 #
 # Safe to run twice. Databases and roles are created only if absent; the
-# warehouse DDL is idempotent; the seed truncates and reloads.
+# role, template, metadata and warehouse SQL are idempotent; the seed
+# truncates and reloads.
+#
+# --no-seed brings an existing stack up to date -- roles, grants, the
+# template, the metadata schema, the warehouse DDL -- and leaves every
+# warehouse row as it is (D8): it skips the seed and the demo organisations,
+# and still runs the read-only check of the seed guarantees.
 
 set -euo pipefail
+
+seed=yes
+case "${1:-}" in
+  "") ;;
+  --no-seed) seed=no ;;
+  *) echo "usage: $0 [--no-seed]" >&2; exit 2 ;;
+esac
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sql_dir="$here/../sql"
@@ -39,10 +53,11 @@ done
 psql "$SPEAKQL_OWNER_DSN" -c 'SELECT 1' >/dev/null
 
 # ------------------------------------------------------------- databases ----
-# Two tenants deliberately: isolation cannot be tested against one.
-for db in speakql_meta northwind_dw harbor_dw speakql_uploads; do
-  if psql "$SPEAKQL_OWNER_DSN" -tAc \
-      "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1; then
+exists() {
+  psql "$SPEAKQL_OWNER_DSN" -tAc "SELECT 1 FROM pg_database WHERE datname='$1'" | grep -q 1
+}
+for db in speakql_meta speakql_uploads; do
+  if exists "$db"; then
     say "database $db already exists"
   else
     say "creating database $db"
@@ -59,6 +74,32 @@ psql "$SPEAKQL_OWNER_DSN" \
   -v upload_password="$UPLOAD_PASSWORD" \
   -v app_password="$APP_PASSWORD" \
   -f "$sql_dir/00_roles.sql" >/dev/null
+
+# -------------------------------------------------------------- template ----
+# §9.1, §13.3 step 3: the empty hosted database every hosted one is copied
+# from. Prepared after the roles exist, since its grants name them, then
+# marked as a template, which is what lets speakql_upload_ddl copy it.
+if exists speakql_template; then
+  say "database speakql_template already exists"
+else
+  say "creating database speakql_template"
+  psql "$SPEAKQL_OWNER_DSN" -c "CREATE DATABASE speakql_template"
+fi
+say "preparing speakql_template"
+psql "$base_dsn/speakql_template" -f "$sql_dir/30_template.sql" >/dev/null
+psql "$SPEAKQL_OWNER_DSN" -c "ALTER DATABASE speakql_template IS_TEMPLATE true" >/dev/null
+
+# Two tenants deliberately: isolation cannot be tested against one. Each is
+# created as a copy of the template; one that already exists is kept, and
+# sql/20_warehouse.sql below brings its grants to the same state.
+for db in northwind_dw harbor_dw; do
+  if exists "$db"; then
+    say "database $db already exists"
+  else
+    say "creating database $db as a copy of speakql_template"
+    psql "$SPEAKQL_OWNER_DSN" -c "CREATE DATABASE $db TEMPLATE speakql_template"
+  fi
+done
 
 # ------------------------------------------------------------------ meta ----
 # speakql_app owns the application's database, so the tables it creates are
@@ -87,8 +128,12 @@ done
 # seed, with one run date -- the database's day -- so the same day always
 # gives the same data. Harbor's names and amounts are its own, so a
 # cross-tenant read would return a visibly wrong answer.
-say "warehouses: generated data"
-python "$here/seed_warehouse.py" seed
+if [[ $seed == yes ]]; then
+  say "warehouses: generated data"
+  python "$here/seed_warehouse.py" seed
+else
+  say "warehouses: rows left as they are (--no-seed)"
+fi
 
 # --------------------------------------------------------------- uploads ----
 say "uploads database"
@@ -106,8 +151,12 @@ psql "$base_dsn/speakql_uploads" -c \
 # question can be asked the moment the stack is up. Runs through the
 # application's own modules rather than raw SQL, so the registry it writes is
 # exactly the one the API would write.
-say "demo organisations and their warehouses"
-python "$here/seed_demo.py"
+if [[ $seed == yes ]]; then
+  say "demo organisations and their warehouses"
+  python "$here/seed_demo.py"
+else
+  say "demo organisations left as they are (--no-seed)"
+fi
 
 # ------------------------------------------------------------ guarantees ----
 # Last, so nothing after it can undo what it checked. Stops the bootstrap, with

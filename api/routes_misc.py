@@ -19,6 +19,7 @@ from app.object_access import (
     own_threads, resolve_message, resolve_person, resolve_thread,
 )
 from app.rbac import resolve_connection
+from db.tenant_engine import is_hosted
 from db.entities import EditableTable, Feedback, Message, SchemaColumn
 
 log = logging.getLogger("speakql.misc")
@@ -41,7 +42,8 @@ def list_threads(principal: PrincipalDep, session: SessionDep,
                            code="forbidden")
         resolve_person(session, principal, person_id)
     return [
-        schemas.ThreadOut(id=t.id, title=t.title, updated_at=t.updated_at)
+        schemas.ThreadOut(id=t.id, title=t.title, updated_at=t.updated_at,
+                          connection_id=t.connection_id)
         for t in own_threads(session, principal, person_id)
     ]
 
@@ -58,11 +60,13 @@ def thread_detail(thread_id: int, principal: PrincipalDep,
     ).all()
     return schemas.ThreadDetail(
         thread=schemas.ThreadOut(id=thread.id, title=thread.title,
-                                 updated_at=thread.updated_at),
+                                 updated_at=thread.updated_at,
+                                 connection_id=thread.connection_id),
         messages=[
             schemas.MessageOut(id=m.id, question=m.question,
                                resolved_question=m.resolved_question,
-                               answer=m.answer, created_at=m.created_at)
+                               answer=m.answer, created_at=m.created_at,
+                               latency_ms=m.latency_ms)
             for m in rows
         ],
     )
@@ -86,13 +90,28 @@ def schema(connection_id: int, principal: PrincipalDep,
         query = query.where(SchemaColumn.is_public.is_(True))
     rows = session.scalars(query.order_by(SchemaColumn.id)).all()
 
-    open_tables = {
-        (r.schema_name, r.table_name)
+    # Every table with a single-column primary key has a row here, marked
+    # editable or not by its owner; a table without one has none.
+    keyed = {
+        (r.schema_name, r.table_name): r
         for r in session.scalars(select(EditableTable).where(
-            EditableTable.connection_id == connection_id,
-            EditableTable.editable.is_(True)))
+            EditableTable.connection_id == connection_id))
     }
-    correctable = granted.connection.kind == "internal" and granted.is_analyst
+    # Every hosted database is correctable, uploads included (§8.1, gap 6).
+    hosted = is_hosted(granted.connection)
+
+    def why_not(key) -> str | None:
+        """Why this table cannot be corrected by this person, or None (D10,
+        gap 5). The first reason that applies, most general first."""
+        if not hosted:
+            return "external"
+        if not granted.is_analyst:
+            return "viewer"
+        if key not in keyed:
+            return "no_primary_key"
+        if not keyed[key].editable:
+            return "read_only"
+        return None
 
     tables: dict[tuple[str, str], list[SchemaColumn]] = {}
     for row in rows:
@@ -108,7 +127,15 @@ def schema(connection_id: int, principal: PrincipalDep,
                 for c in columns
             ],
             is_public=any(c.is_public for c in columns),
-            editable=correctable and (schema_name, table) in open_tables,
+            editable=why_not((schema_name, table)) is None,
+            # The key, if the table has one the caller can see (D10, gap 4).
+            primary_key=(keyed[(schema_name, table)].pk_column
+                         if (schema_name, table) in keyed
+                         and keyed[(schema_name, table)].pk_column
+                         in {c.column_name for c in columns} else None),
+            read_only=((schema_name, table) in keyed
+                       and not keyed[(schema_name, table)].editable),
+            not_editable_because=why_not((schema_name, table)),
         )
         for (schema_name, table), columns in sorted(tables.items())
     ])

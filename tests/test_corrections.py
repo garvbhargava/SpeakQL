@@ -15,7 +15,12 @@ What it proves:
     approving a merge writes the real table
     a merge whose row moved underneath is refused as stale, not applied --
         last-write-wins here would silently destroy somebody's edit -- and
-        "apply anyway" then decides it against the live value
+        "apply anyway" then decides it against the live value the owner was
+        shown, going stale again if the row moved after that (§7.4, D16)
+    the check and the write are one statement: a gap (NULL before) merges,
+        two members' proposals for one cell merge once and go stale once,
+        and a merge that meets an owner's uncommitted edit waits for it and
+        goes stale rather than overwriting it
     an owner's undo writes a second correction back, and a cell that moved
         since is answered 409 with its live value
     a viewer cannot correct anything
@@ -182,9 +187,11 @@ def people(stack):
                         product_role="member", state="active")
         viewer = Person(email=f"viewer@{DOMAIN}", org_id=org.id,
                         product_role="member", state="active")
+        member2 = Person(email=f"member2@{DOMAIN}", org_id=org.id,
+                         product_role="member", state="active")
         connection = Connection(org_id=org.id, name="harbor_test",
                                 kind="internal", database_name=WAREHOUSE)
-        session.add_all([owner, member, viewer, connection])
+        session.add_all([owner, member, viewer, member2, connection])
         session.flush()
 
         session.add_all([
@@ -192,6 +199,8 @@ def people(stack):
                         db_role="analyst", granted_by=owner.id),
             AccessGrant(person_id=viewer.id, connection_id=connection.id,
                         db_role="viewer", granted_by=owner.id),
+            AccessGrant(person_id=member2.id, connection_id=connection.id,
+                        db_role="analyst", granted_by=owner.id),
         ])
         session.flush()
 
@@ -202,13 +211,14 @@ def people(stack):
         ids = {
             "org": org.id, "connection": connection.id,
             "owner": owner.id, "member": member.id, "viewer": viewer.id,
+            "member2": member2.id,
         }
         tokens = {
             role: jwt_handler.issue_access(
                 settings.secret_key, person_id=ids[role], org_id=org.id,
                 product_role="owner" if role == "owner" else "member",
                 email=f"{role}@{DOMAIN}")
-            for role in ("owner", "member", "viewer")
+            for role in ("owner", "member", "viewer", "member2")
         }
 
     global SHIPMENT  # noqa: PLW0603 - read by every helper and test below
@@ -273,9 +283,10 @@ def _open_merges(stack, people) -> list[dict]:
     return [m for m in merges if m["state"] == "open"]
 
 
-def _resolve(stack, people, merge_id: int, decision: str):
+def _resolve(stack, people, merge_id: int, decision: str, **extra):
     return stack.post(f"/api/merges/{merge_id}/resolve",
-                      headers=_auth(people, "owner"), json={"decision": decision})
+                      headers=_auth(people, "owner"),
+                      json={"decision": decision, **extra})
 
 
 # ================================================================ owner =====
@@ -348,6 +359,22 @@ def test_the_member_sees_their_own_pending_value_and_nobody_else_does(stack, peo
     assert owner["seal"]["used_pending"] is False
 
 
+def test_the_members_answer_marks_their_own_pending_cell(stack, people):
+    """D10, gap 2: where a row carries the key and the corrected column, the
+    cell holding the member's pending value is named. The owner's is not."""
+    stack.generator.sql = (
+        f"SELECT shipment_id, units FROM public.shipments WHERE shipment_id = {SHIPMENT}")
+    body = {"question": f"Units on shipment {SHIPMENT}, by shipment",
+            "connection_id": people["ids"]["connection"], "persona": "workbench"}
+
+    member = outcome(stack.post("/api/ask", headers=_auth(people, "member"), json=body))
+    owner = outcome(stack.post("/api/ask", headers=_auth(people, "owner"), json=body))
+
+    assert member["rows"] == [{"shipment_id": SHIPMENT, "units": 777}], member
+    assert member["pending_cells"] == [{"row": 0, "column": "units"}]
+    assert owner["pending_cells"] == []
+
+
 def test_approving_the_merge_writes_the_real_table(stack, people):
     from app.main import app  # noqa: PLC0415
 
@@ -356,6 +383,12 @@ def test_approving_the_merge_writes_the_real_table(stack, people):
     item = open_merges[0]
     assert item["row_key"] == f"shipment_id={SHIPMENT}"
     assert (item["proposed"], item["live"]) == ("777", "4242")
+    # D10, gap 7: the cell and its database, as fields.
+    assert (item["column"], item["pk_column"], item["pk_value"]) == \
+        ("units", "shipment_id", str(SHIPMENT))
+    assert item["connection_id"] == people["ids"]["connection"]
+    assert item["connection_name"]
+    assert (item["reason"], item["decided_at"]) == (None, None), "still open"
 
     decided = _resolve(stack, people, item["id"], "approve")
     assert decided.status_code == 200, decided.text
@@ -393,12 +426,16 @@ def test_a_merge_whose_row_moved_is_refused_not_applied(stack, people):
 
 def test_apply_anyway_decides_a_stale_request_against_the_live_value(stack, people):
     """§10.5: allowed only on a stale request. A new request is raised
-    against what the row says now and approved in the owner's name."""
+    against the live value the owner was shown (D16) and approved in the
+    owner's name."""
     from app.main import app  # noqa: PLC0415
 
     merges = stack.get("/api/merges", headers=_auth(people, "owner")).json()
     stale = next(m for m in merges if m["state"] == "stale")
-    applied = _resolve(stack, people, stale["id"], "apply_anyway")
+    assert _resolve(stack, people, stale["id"], "apply_anyway").status_code == 400, \
+        "apply anyway without the value the owner was shown"
+    applied = _resolve(stack, people, stale["id"], "apply_anyway",
+                       live_value=stale["live"])
     assert applied.status_code == 200, applied.text
     assert applied.json()["state"] == "merged"
     assert _units(app, people["ids"]["connection"]) == 555
@@ -406,8 +443,26 @@ def test_apply_anyway_decides_a_stale_request_against_the_live_value(stack, peop
     # Not on an open request: there it is simply "approve".
     _correct(stack, people, "member", "556")
     open_one = _open_merges(stack, people)[0]
-    assert _resolve(stack, people, open_one["id"], "apply_anyway").status_code == 400
+    assert _resolve(stack, people, open_one["id"], "apply_anyway",
+                    live_value="556").status_code == 400
     assert _resolve(stack, people, open_one["id"], "reject").json()["state"] == "rejected"
+
+
+def test_a_rejection_tells_the_member_why_and_when(stack, people):
+    """D10, gap 8 (§7.4 step 5): the member's own list carries the reason
+    and the time of the decision."""
+    _correct(stack, people, "member", "557")
+    open_one = _open_merges(stack, people)[0]
+    rejected = stack.post(f"/api/merges/{open_one['id']}/resolve",
+                          headers=_auth(people, "owner"),
+                          json={"decision": "reject", "reason": "the manifest says 555"})
+    assert rejected.json()["state"] == "rejected"
+
+    mine = stack.get("/api/merges", headers=_auth(people, "member")).json()
+    item = next(m for m in mine if m["id"] == open_one["id"])
+    assert item["state"] == "rejected"
+    assert item["reason"] == "the manifest says 555"
+    assert item["decided_at"] is not None
 
 
 # ================================================================= undo =====
@@ -452,3 +507,199 @@ def test_only_an_owner_undoes_and_only_their_own(stack, people):
     assert stack.post("/api/rows/undo", headers=_auth(people, "owner"),
                       json={"edit_id": 10**9}).status_code == 403
     _resolve(stack, people, member_edit["merge_id"], "reject")
+
+
+# ===================================== one statement checks and writes =====
+# §7.4 and §14.1 "Merge and staleness". These run last: each sets the cell to
+# a known value first, and the module fixture restores it at the end.
+
+def _wait_for_a_lock_wait(engine, seconds: float = 10.0) -> bool:
+    """True once some session on this database is waiting for a row lock."""
+    import time  # noqa: PLC0415
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        with engine.connect() as conn:
+            waiting = conn.execute(text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )).scalar_one()
+        if waiting:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_gap_with_a_null_before_value_merges(stack, people):
+    """Filling a gap: the before value is NULL, and NULL = NULL is not true
+    in SQL. IS NOT DISTINCT FROM is what lets it merge cleanly."""
+    from app.main import app  # noqa: PLC0415
+
+    _set_units(app, people["ids"]["connection"], None)
+    raised = _correct(stack, people, "member", "203").json()
+    decided = _resolve(stack, people, raised["merge_id"], "approve")
+
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["state"] == "merged"
+    assert _units(app, people["ids"]["connection"]) == 203
+
+
+def test_two_members_proposing_for_one_cell_merge_once(stack, people):
+    """Both raised against the same before value: the first approval merges,
+    the second finds the cell moved and goes stale, with the first's value."""
+    from app.main import app  # noqa: PLC0415
+
+    _set_units(app, people["ids"]["connection"], 300)
+    first = _correct(stack, people, "member", "301").json()["merge_id"]
+    second = _correct(stack, people, "member2", "302").json()["merge_id"]
+
+    assert _resolve(stack, people, first, "approve").json()["state"] == "merged"
+    refused = _resolve(stack, people, second, "approve")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "stale"
+    assert refused.json()["error"]["live_value"] == "301"
+    assert _units(app, people["ids"]["connection"]) == 301
+
+
+def test_a_merge_waits_for_an_uncommitted_owner_edit_then_goes_stale(stack, people):
+    """Two real database sessions (§14.1, v6.1). The owner's edit holds the
+    row and has not committed when the merge runs. The merge's one statement
+    waits on the row lock, then sees the committed edit and writes nothing.
+    Reading first and writing after, the merge would read the old value,
+    wait, and then overwrite the owner's edit."""
+    import threading  # noqa: PLC0415
+
+    from app.main import app  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 400)
+    merge_id = _correct(stack, people, "member", "401").json()["merge_id"]
+
+    engine = app.state.engines.tenants.write(_connection(app, connection_id))
+    result: dict = {}
+    with engine.connect() as owner:
+        edit = owner.begin()
+        owner.execute(text("UPDATE public.shipments SET units = 450 "
+                           "WHERE shipment_id = :id"), {"id": SHIPMENT})
+        worker = threading.Thread(
+            target=lambda: result.update(response=_resolve(stack, people, merge_id, "approve")))
+        worker.start()
+        waited = _wait_for_a_lock_wait(engine)
+        edit.commit()
+    worker.join(timeout=30)
+
+    assert waited, "the merge never waited on the owner's uncommitted edit"
+    response = result["response"]
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "stale"
+    assert response.json()["error"]["live_value"] == "450"
+    assert _units(app, connection_id) == 450, "the merge overwrote the owner's edit"
+
+
+def test_apply_anyway_against_a_value_that_moved_again_goes_stale_again(stack, people):
+    """§7.4 step 4: the fresh request is raised against the value the owner
+    was shown. If the row moved after that, nothing is overwritten."""
+    from app.main import app  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 500)
+    merge_id = _correct(stack, people, "member", "501").json()["merge_id"]
+    _set_units(app, connection_id, 510)
+    shown = _resolve(stack, people, merge_id, "approve")
+    assert shown.status_code == 409 and shown.json()["error"]["live_value"] == "510"
+
+    _set_units(app, connection_id, 520)          # moves again after the owner looked
+    again = _resolve(stack, people, merge_id, "apply_anyway", live_value="510")
+    assert again.status_code == 409, again.text
+    assert again.json()["error"]["code"] == "stale"
+    assert again.json()["error"]["live_value"] == "520"
+    assert _units(app, connection_id) == 520
+
+
+# ============================================================== repair =====
+# §7.5 and §14.1 "Repair (v6.1)": the record commits first, the hosted
+# database after it. Stopping in between leaves a change the hosted database
+# lacks, and the repair -- run at every startup, before traffic -- applies it,
+# but only onto the recorded before value.
+
+def _latest_edit(app, connection_id: int):
+    with app.state.sessions() as session:
+        return session.execute(text(
+            "SELECT id, before_value, after_value FROM edit_log "
+            "WHERE connection_id = :c ORDER BY id DESC LIMIT 1"
+        ), {"c": connection_id}).one()
+
+
+def _stopped_owner_correction(stack, people, monkeypatch, value: str) -> None:
+    """An owner's correction whose process stops after the record commits
+    and before the hosted commit."""
+    from api import routes_merges  # noqa: PLC0415
+
+    def stop() -> None:
+        raise RuntimeError("stopped between the two commits")
+
+    monkeypatch.setattr(routes_merges, "_between_commits", stop)
+    with pytest.raises(RuntimeError, match="stopped between"):
+        _correct(stack, people, "owner", value)
+    monkeypatch.undo()
+
+
+def test_a_write_stopped_between_its_two_commits_is_repaired(stack, people, monkeypatch):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 600)
+    _stopped_owner_correction(stack, people, monkeypatch, "610")
+
+    assert _units(app, connection_id) == 600, "the hosted database kept an unrecorded change"
+    edit = _latest_edit(app, connection_id)
+    assert (edit.before_value, edit.after_value) == ("600", "610"), "the decision was not recorded"
+
+    report = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id in report.applied
+    assert _units(app, connection_id) == 610
+    again = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id not in again.applied and _units(app, connection_id) == 610
+
+
+def test_repair_flags_a_cell_holding_neither_value_and_changes_nothing(
+        stack, people, monkeypatch):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 600)
+    _stopped_owner_correction(stack, people, monkeypatch, "630")
+    _set_units(app, connection_id, 640)      # changed outside the record
+
+    edit = _latest_edit(app, connection_id)
+    report = repair.run(app.state.sessions, app.state.engines)
+    assert edit.id in report.flagged
+    assert _units(app, connection_id) == 640, "repair overwrote a value it did not record"
+    with app.state.sessions() as session:
+        flagged = session.execute(text(
+            "SELECT count(*) FROM audit_log WHERE action = 'repair.conflict' AND target = :t"
+        ), {"t": f"edit:{edit.id}"}).scalar_one()
+    assert flagged == 1, "flagged once for the owner, not once per startup"
+    repair.run(app.state.sessions, app.state.engines)
+
+
+def test_repair_rebuilds_an_open_requests_missing_overlay_row(stack, people):
+    from app.main import app  # noqa: PLC0415
+    from core import repair  # noqa: PLC0415
+    from db.edits_engine import overlay_table_for  # noqa: PLC0415
+
+    connection_id = people["ids"]["connection"]
+    _set_units(app, connection_id, 700)
+    _correct(stack, people, "member", "701")
+    table = overlay_table_for(people["ids"]["member"], "shipments")
+    engine = app.state.engines.tenants.edits(_connection(app, connection_id))
+    with engine.begin() as conn:
+        conn.execute(text(f"DELETE FROM {table}"))
+
+    repair.run(app.state.sessions, app.state.engines)
+    with engine.connect() as conn:
+        cells = [tuple(r) for r in conn.execute(text(
+            f"SELECT pk_value, column_name, after_value FROM {table}"))]
+    assert (str(SHIPMENT), "units", "701") in cells

@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from core.validator import (
-    Permitted, Refusal, enforce_limit, null_companion, validate,
+    Permitted, Refusal, enforce_limit, null_companion, null_rows, validate,
 )
 from scripts.seed_warehouse import TABLES
 
@@ -405,3 +405,37 @@ def test_the_companion_counts_the_rows_an_aggregate_skipped():
 ])
 def test_no_companion_when_there_is_no_single_column_aggregate(sql):
     assert null_companion(sql) is None
+
+
+# ======================================= the rows behind the count (D10) ======
+
+def test_the_excluded_rows_are_the_counted_rows_themselves():
+    """D10, gap 1: the same FROM, JOINs and WHERE as the answer, the summed
+    column IS NULL, the table's own columns in key order, at most the cap."""
+    sql = ("SELECT r.region_name, SUM(o.amount) FROM orders o "
+           "JOIN customers c ON c.customer_id = o.customer_id "
+           "JOIN regions r ON r.region_id = c.region_id "
+           "WHERE o.order_date >= '2025-01-01' GROUP BY r.region_name")
+    rows = null_rows(sql, ["order_id", "amount"], "order_id", 100)
+    assert rows is not None
+    assert 'SELECT o."order_id", o."amount" FROM orders AS o JOIN customers' in rows
+    assert "o.amount IS NULL" in rows and "o.order_date >= '2025-01-01'" in rows
+    assert rows.endswith('ORDER BY o."order_id" LIMIT 100')
+    assert "GROUP BY" not in rows
+    assert validate(rows, CHECKED).allowed, "an ordinary statement, checked like any other"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM orders",                  # counts rows, skips nothing
+    "SELECT order_id FROM orders",                  # no aggregate
+    "SELECT SUM(amount - 1) FROM orders",           # an expression, not a column
+    "SELECT MIN(amount), MAX(amount) FROM orders",  # two of them
+])
+def test_no_excluded_rows_when_there_is_nothing_to_point_at(sql):
+    assert null_rows(sql, ["order_id", "amount"], "order_id", 100) is None
+
+
+def test_without_a_qualifier_and_with_a_join_the_table_cannot_be_told():
+    sql = ("SELECT SUM(amount) FROM orders JOIN customers "
+           "ON customers.customer_id = orders.customer_id")
+    assert null_rows(sql, ["order_id", "amount"], "order_id", 100) is None

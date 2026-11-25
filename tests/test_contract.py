@@ -14,7 +14,11 @@ answered 501 would be a fake answer (CLAUDE.md rule 6), and is not in §10.7.
 When step 6 builds them, they move from DEFERRED into CONTRACT.
 
 Agreed additions to §10, recorded for the spec update at step 9: `thread_id`
-in `done`, and `layer` and `live_value` in the error envelope.
+in `done`, and `layer` and `live_value` in the error envelope. And decision D10
+(docs/decisions.md, 24 Nov 2026), the step-4b contract gaps: the fields marked
+"D10" below, each pinned here like the rest of §10. And D16 (25 Nov 2026):
+`live_value` in the resolve request, the value an owner applying anyway was
+shown.
 """
 
 from __future__ import annotations
@@ -62,8 +66,11 @@ CONTRACT: dict[tuple[str, str], tuple] = {
                                           "db_role", "editable"}]),
     ("POST", "/api/connections"): ({"name", "host", "port", "database", "user", "password"},
                                    {"connection", "checks"}),
-    ("POST", "/api/datasets/preview"): ({"file"}, {"columns", "inferred_types",
-                                                   "suggested_name", "warnings"}),
+    ("POST", "/api/datasets/preview"): ({"file", "destination"},           # D10, gap 14
+                                        {"columns", "inferred_types",
+                                         "suggested_name", "warnings",
+                                         "row_count",                       # D10, gap 13
+                                         "created_object", "refused"}),     # D10, gap 14
     ("POST", "/api/datasets"): ({"file", "destination"}, {"dataset", "created_object",
                                                           "rows_loaded", "type_report",
                                                           "reindexed"}),
@@ -72,7 +79,8 @@ CONTRACT: dict[tuple[str, str], tuple] = {
     ("POST", "/api/ask"): ({"question", "connection_id", "thread_id", "persona"}, SSE),
     ("POST", "/api/ask/{message_id}/clarify"): ({"clarification_id", "option_id"}, SSE),
     ("POST", "/api/ask/{message_id}/feedback"): ({"rating", "comment"}, NO_CONTENT),
-    ("GET", "/api/threads"): (None, [{"id", "title", "updated_at"}]),
+    ("GET", "/api/threads"): (None, [{"id", "title", "updated_at",
+                                      "connection_id"}]),                 # D10, gap 9
     ("GET", "/api/threads/{thread_id}"): (None, {"thread", "messages"}),
     # 10.5 Corrections and merges
     ("POST", "/api/rows/correct"): ({"connection_id", "table", "pk_column", "pk_value",
@@ -80,8 +88,13 @@ CONTRACT: dict[tuple[str, str], tuple] = {
                                     {"row", "mode", "edit_id", "merge_id", "recalculated"}),
     ("POST", "/api/rows/undo"): ({"edit_id", "note"}, {"row", "edit_id", "recalculated"}),
     ("GET", "/api/merges"): (None, [{"id", "table", "row_key", "before", "proposed", "live",
-                                     "note", "member", "state", "raised_at"}]),
-    ("POST", "/api/merges/{merge_id}/resolve"): ({"decision", "reason"}, {"state", "live_value"}),
+                                     "note", "member", "state", "raised_at",
+                                     # D10, gaps 7 and 8
+                                     "column", "pk_column", "pk_value", "connection_id",
+                                     "connection_name", "reason", "decided_at"}]),
+    ("POST", "/api/merges/{merge_id}/resolve"): ({"decision", "reason",
+                                                  "live_value"},       # D16
+                                                 {"state", "live_value"}),
     ("GET", "/api/health"): (None, {"status", "models_ready", "fallback_reachable", "version"}),
 }
 
@@ -97,12 +110,24 @@ EVENTS = {
     "BlockedEvent": {"rule", "layer", "statement_kind"},
     "RefusalEvent": {"reason", "would_need"},
     "AnswerEvent": {"headline", "rows", "truncated", "incomplete", "chart",
-                    "explanation", "seal"},
+                    "explanation", "seal", "pending_cells"},              # D10, gap 2
     "ErrorEvent": {"code", "message", "retryable"},
     "DoneEvent": {"message_id", "latency_ms", "thread_id"},
     "Seal": {"route", "confidence", "escalated", "latency_ms", "row_count",
              "used_pending", "truncated"},
-    "Incomplete": {"excluded_rows", "column"},
+    "Incomplete": {"excluded_rows", "column",
+                   "table", "pk_column", "rows", "pending_cells"},     # D10, gaps 1 and 2
+    "PendingCell": {"row", "column"},                                   # D10, gap 2
+}
+
+# Shapes inside §10 responses that D10 extends, pinned the same way.
+NESTED = {
+    "SchemaTable": {"name", "columns", "is_public", "editable",
+                    "primary_key", "read_only", "not_editable_because"},  # D10, gaps 4 and 5
+    "ThreadOut": {"id", "title", "updated_at", "connection_id"},           # D10, gap 9
+    "MessageOut": {"id", "question", "resolved_question", "answer", "created_at",
+                   "latency_ms"},                                          # D10, gap 10
+    "StoredOutcome": {"event", "data"},                                    # D10, gap 10
 }
 
 
@@ -189,6 +214,12 @@ def test_each_response_has_exactly_the_section_10_fields(spec, method, path):
 
 @pytest.mark.parametrize("model,fields", sorted(EVENTS.items()))
 def test_each_stream_event_has_exactly_the_section_10_6_fields(model, fields):
+    from api import schemas  # noqa: PLC0415
+    assert set(getattr(schemas, model).model_fields) == fields
+
+
+@pytest.mark.parametrize("model,fields", sorted(NESTED.items()))
+def test_each_nested_shape_has_exactly_its_fields(model, fields):
     from api import schemas  # noqa: PLC0415
     assert set(getattr(schemas, model).model_fields) == fields
 

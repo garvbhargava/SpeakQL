@@ -21,6 +21,7 @@ from app.object_access import resolve_grant, resolve_person
 from app.rbac import Denied, RefusedObject, resolve_connection
 from auth import invitations
 from auth.routes import grants_of, org_out, person_out
+from db.tenant_engine import is_hosted
 from db.entities import (
     AccessGrant, Connection, EditableTable, Invitation, MemberEdit,
     MergeRequest, Organisation, Person, SchemaColumn,
@@ -277,4 +278,4 @@ def mark_read_only(body: schemas.ReadOnlyIn, principal: OwnerDep,
     session.flush()
     # Only a hosted database is ever correctable (§8.1).
     return schemas.ReadOnlyOut(table=body.table,
-                               editable=row.editable and connection.kind == "internal")
+                               editable=row.editable and is_hosted(connection))
