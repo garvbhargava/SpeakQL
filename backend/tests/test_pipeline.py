@@ -391,3 +391,22 @@ def test_a_measure_an_uploaded_table_records_is_answerable():
 ])
 def test_ordinary_questions_name_no_missing_measure(question):
     assert missing_measure(question, _WAREHOUSE) is None
+
+
+# =============================================== a reading already chosen ===
+
+@pytest.mark.parametrize("question", [
+    "Which was our best month by revenue?",
+    "Our best month by growth",
+    "Which month had the best margin?",
+])
+def test_a_question_that_names_its_measure_is_not_asked_back(question):
+    assert not clarifier.check_ambiguity(question).ambiguous
+
+
+def test_a_chosen_measure_is_written_into_the_question():
+    options = clarifier.readings("Which was our best month?")
+    growth = next(o for o in options if o["label"] == "Fastest growth")
+    assert clarifier.resolved("Which was our best month?", growth) == "Which was our best month by growth?"
+    plain = {"label": "Last 7 days", "definition": "rolling week"}
+    assert clarifier.resolved("Recent orders?", plain) == "Recent orders? (interpreting as: Last 7 days, rolling week)"

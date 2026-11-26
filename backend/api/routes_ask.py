@@ -396,8 +396,7 @@ def _pipeline(state, session, run: _Run) -> Iterator[str]:
         # Resumed by /clarify. The chosen reading is folded in and it
         # commits: there is no second round. Retrieval runs again, silently,
         # on the question as it now reads.
-        question = (f"{turn.resumed_from} (interpreting as: "
-                    f"{turn.choice['label']}, {turn.choice['definition']})")
+        question = clarifier.resolved(turn.resumed_from, turn.choice)
         entry.resolved_question = question
         schema = _schema_for(session, state, granted, question, run)
         if schema is None:
@@ -841,7 +840,10 @@ def _is_number(value) -> bool:
 def _ask_back(session, turn, entry, run, question: str, readings: list[dict]) -> None:
     """One clarification round (CLARIFY_MAX_ROUNDS = 1): the readings become
     the options, and the turn waits for /clarify to resume it at step 6."""
-    options = [{"id": str(i + 1), "label": o["label"], "definition": o["definition"]}
+    # The measure ("by") is kept with the stored options, for the resumed
+    # question; the event carries only what §10.6 names.
+    options = [{"id": str(i + 1), "label": o["label"], "definition": o["definition"],
+                **({"by": o["by"]} if o.get("by") else {})}
                for i, o in enumerate(readings)]
     asked = Clarification(message_id=turn.message_id, options=options, round=1,
                           question=question, connection_id=turn.connection_id,
@@ -852,7 +854,8 @@ def _ask_back(session, turn, entry, run, question: str, readings: list[dict]) ->
     entry.clarified = True
     run.terminal = ("clarification", schemas.ClarificationEvent(
         clarification_id=asked.id,
-        options=[schemas.ClarifyOption(**o) for o in options]))
+        options=[schemas.ClarifyOption(id=o["id"], label=o["label"], definition=o["definition"])
+                 for o in options]))
 
 
 def _figure(value) -> str:
