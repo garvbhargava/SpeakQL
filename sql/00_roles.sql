@@ -68,7 +68,8 @@ ALTER ROLE speakql_ro SET default_transaction_read_only = on;
 -- speakql_meta   the application's own data, owned by the API
 -- northwind_dw   the seeded customer warehouse
 -- harbor_dw      a second tenant, because isolation cannot be tested with one
--- speakql_uploads  tables created from uploaded files
+-- speakql_uploads  uploads made before v6.1; a new upload gets its own hosted
+--                  database or lands in an existing one (§8.2)
 -- speakql_template the empty hosted database every hosted one is copied from
 --                  (§9.1; sql/30_template.sql prepares it)
 

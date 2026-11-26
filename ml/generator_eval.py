@@ -201,7 +201,8 @@ def main() -> None:
     parser.add_argument("--router", action="store_true",
                         help="also measure what the PRODUCT serves: Model B when "
                              "its confidence clears the threshold, Gemma below it")
-    parser.add_argument("--threshold", type=float, default=0.55)
+    parser.add_argument("--threshold", type=float, default=0.63,
+                        help="CONFIDENCE_HIGH (§5.2)")
     parser.add_argument("--out", default="generator-accuracy.json",
                         help="file in ml/results to write -- use a second name "
                              "to keep a stage-1-only run beside the final one")

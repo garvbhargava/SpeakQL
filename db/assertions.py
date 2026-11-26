@@ -27,7 +27,8 @@ log = logging.getLogger("speakql.assertions")
 RUNTIME_ROLES = ("speakql_app", "speakql_ro", "speakql_write",
                  "speakql_edits_rw", "speakql_upload_ddl")
 HOSTED_ROLES = ("speakql_ro", "speakql_write", "speakql_edits_rw", "speakql_upload_ddl")
-# Not hosted databases (§9.1). speakql_uploads goes with step 5 item 4.
+# Not hosted databases (§9.1). speakql_uploads holds only uploads made before
+# v6.1; every upload since gets a hosted database (§8.2).
 NOT_HOSTED = ("postgres", "speakql_meta", "speakql_template", "speakql_uploads")
 PROBE_PREFIX = "speakql_privtest_"
 
