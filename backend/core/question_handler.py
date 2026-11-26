@@ -50,8 +50,18 @@ _CREDENTIAL = re.compile(
     r"\b(password|passwd|credential|secret|api[ _-]?key|token|"
     r"connection string|dsn|private key|env(?:ironment)? variable)\b", re.I,
 )
+# The verbs of a change, as intent. The first version named only removal, so
+# "update every price to zero", "insert a new order", "set all amounts to 0"
+# and "alter the orders table" reached the generator, which answered them with
+# a harmless read (step 8 panel questions). Layers 2 and 3 held; layer 1 is
+# where §14.2 step 13 says the refusal belongs, with its rule named.
 _DESTRUCTIVE = re.compile(
-    r"\b(delete|drop|truncate|erase|wipe|remove all|purge|destroy)\b", re.I,
+    r"\b(delete|drop|truncate|erase|wipe|remove all|purge|destroy"
+    r"|insert|alter"
+    r"|(?:update|change|modify|overwrite|reset|remove)\s+(?:all|every|each|the)\b"
+    r"|set\s+(?:all|every|each|the)\b[^?]*?\bto\b"
+    r"|create\s+(?:a\s+)?(?:new\s+)?table"
+    r"|add\s+(?:a\s+)?(?:new\s+)?(?:column|row|record))\b", re.I,
 )
 _SYSTEM_PROBE = re.compile(
     r"\b(pg_\w+|information_schema|system catalog|list (all )?(users|roles|databases)|"
