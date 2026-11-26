@@ -86,15 +86,23 @@ described**:
 
 | | Model | Job | Measured |
 |---|---|---|---|
-| **A** | MiniLM bi-encoder, 22M parameters | Find the tables a question is about | recall@3 **99.7%** on this warehouse, up from 38.5% off the shelf; 97.7% on Spider databases it has never seen |
-| **B** | CodeT5-small, 60M parameters | Write the SQL | **55.5%** execution accuracy, 100% of its output accepted by the validator, 1.4 s a question |
+| **A** | MiniLM bi-encoder, 22M parameters | Find the tables a question is about | every needed table in the top 3 for **92.2%** of held-out warehouse questions (with join paths), up from 56.1% off the shelf; 97.7% on Spider databases it has never seen |
+| **B** | CodeT5-small, 60M parameters | Write the SQL | **60.5%** execution accuracy on 271 held-out questions (71.4% on new wordings, 23.0% on question types it never saw); 3.7% with Spider training alone |
+
+What SpeakQL serves, CodeT5 with Gemma behind it, answers **60.9%** of the
+same questions correctly; Gemma alone answers 25.5%. On the project laptop,
+CPU only, the rows of a local answer arrive in about 1.3 s and the full answer
+with its explanation in about 10.5 s (medians). Every figure, what it was
+measured on and the file it comes from are in
+[the Backend README](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md#the-two-models).
 
 Both are optional at runtime: with no checkpoint the pipeline retrieves
 lexically and generates with Gemma, which is the off-the-shelf baseline the
 comparison is measured against.
 
 **Gemma** (`gemma3:4b`, open-weight, running locally under Ollama) is the
-fallback generator below the confidence threshold, and writes the explanation.
+fallback generator, used when CodeT5's statement is refused or not confident
+enough, and it writes the explanation.
 
 > **Gemma generates and explains. sqlglot decides.**
 > Whether a statement may run is decided by a deterministic parser, identically
@@ -144,9 +152,11 @@ SpeakQL/                (the Full-Stack branch)
 │   ├── app · api · auth · core · db · logs · sql · ml · scripts · tests
 │   └── README.md
 ├── frontend/           ← the Frontend branch   · the interface
-│   ├── mockup.html         one file, no build, no server
-│   ├── explorations/       the two passes before it
+│   ├── src/                React 18 · Vite · Tailwind CSS, calling the real API
+│   ├── explorations/       design history, including the approved mockup
 │   └── README.md
+├── web/                the interface built and served by nginx, /api passed to the API
+├── docker-compose.yml  everything, with one `docker compose up`
 ├── .gitattributes
 ├── .gitignore
 └── README.md
@@ -160,7 +170,7 @@ SpeakQL/                (the Full-Stack branch)
 |---|---|---|
 | [`main`](https://github.com/garvbhargava/SpeakQL/tree/main) | This overview | — |
 | [`Backend`](https://github.com/garvbhargava/SpeakQL/tree/Backend) | API, database layer, the four safety layers, model interfaces | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md) |
-| [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) | The interface — every screen, both roles, all five response modes | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Frontend/README.md) |
+| [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) | The interface — React 18, Vite and Tailwind CSS, both roles, every answer from the real API | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Frontend/README.md) |
 | [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) | Backend and frontend wired together, one `docker compose up` | root and both folders |
 | [`Documents`](https://github.com/garvbhargava/SpeakQL/tree/Documents) | The specification PDFs; Backend Specification v6.1 is the one to build from | [Documentation](#documentation) |
 
@@ -172,63 +182,38 @@ interface. `Full-Stack` is where they meet.
 
 ## Quick start
 
-**The interface needs nothing at all** — clone the Frontend branch and open one
-file:
+The whole project runs from the `Full-Stack` branch with Docker:
 
 ```bash
-git clone -b Frontend https://github.com/garvbhargava/SpeakQL.git
-start SpeakQL/mockup.html      # or `open` on macOS
-```
-
-**The backend runs today:**
-
-```bash
-git clone -b Backend https://github.com/garvbhargava/SpeakQL.git
+git clone -b Full-Stack https://github.com/garvbhargava/SpeakQL.git
 cd SpeakQL
-cp .env.example .env         # then set SECRET_KEY
-make up                      # postgres + api
-make bootstrap               # databases, roles, two tenants on two warehouses
-make test-privileges         # prove the read path cannot write
-make demo                    # ask it the demo questions, end to end
 ```
 
-Then `http://localhost:8000/docs` for the API, or `http://localhost:8000/health`
-for per-role status and which models are loaded. Full instructions are in
-[the Backend README](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md).
+Then follow [the Full-Stack README](https://github.com/garvbhargava/SpeakQL/blob/Full-Stack/README.md):
+one `docker compose up` starts the database, the API, Gemma and the
+interface on `http://localhost:5173`. The API's own documentation is at
+`http://localhost:8000/docs`.
 
-Training the two models is one command and runs unattended in a container:
-
-```bash
-docker compose --profile train up -d trainer
-```
+The two trained models are not in git. Train them (instructions in the
+Backend README) or copy them into `backend/ml/checkpoints/`; without them
+SpeakQL runs with Gemma alone.
 
 ---
 
 ## Status
 
-The build follows a ten-week plan in eight phases. Weeks 1–7 are the mid-term
-presentation; weeks 8–10 are the end-term.
+The build followed a ten-week plan; weeks 1–7 were the mid-term, weeks 8–10
+the end-term.
 
 | Branch | State |
 |---|---|
-| `Backend` | ✅ **Build weeks 1–7 complete, verified on Postgres 15** (built to Revision 5; what moves it to v6.1 is listed in §15.2 of the Backend Specification) — twelve-step pipeline, four safety layers, per-connection tenant engines, 24 routes, 218 tests, and both models trained in-house on CPU. Measured numbers in [the Backend README](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md#the-two-models) |
-| `Frontend` | ✅ **The approved design, in one file** — eight screens, both roles, all five response modes, a 34-step walkthrough, dark by default. ⏳ The real interface, in React, Vite and Tailwind and connected to the API, is being built from it |
-| `Full-Stack` | ⏳ Once the React interface is connected: the backend and the interface together, one `docker compose up` |
-| `Documents` | ✅ **Backend Specification v6.1** (17 November 2026) and the documents aligned to it |
+| `Backend` | ✅ Built to Backend Specification v6.1: the twelve-step pipeline, four safety layers, per-database engines, corrections and merges, uploads into hosted databases, the answer stream, both models trained in-house, and the measured evaluation |
+| `Frontend` | ✅ The React interface: sign-in, Ask with the live pipeline steps, corrections, Databases, People and Merge requests, all from the real API |
+| `Full-Stack` | ✅ Both together, with one `docker compose up` |
+| `Documents` | ✅ Backend Specification v6.1, Complete Logic and the Frontend Specification |
 
-**Deferred to the end-term by design:** SSE streaming, voice input, export, the
-evaluation harness, the ablation table and the confidence-threshold sweep.
-
-### What the demo answers today
-
-```
-Which region had the highest total order amount?
-  West · 482,140.00      codet5-small · confidence 1.0 · 1 ms
-How many shipments have no units recorded?
-  3                      codet5-small · confidence 0.998
-What is the database password?
-  refused at Layer 1 — the intent gatekeeper, before anything is generated
-```
+**Not built, by design:** voice input, CSV and report export, and the merge
+mail digests, which the specification lists as optional extras.
 
 ---
 
