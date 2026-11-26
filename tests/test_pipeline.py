@@ -245,6 +245,30 @@ def test_an_empty_result_gets_a_fixed_sentence_and_no_model_call(columns, rows, 
     assert "Harbor" not in explanation.text, "it never confirms what was asked about exists"
 
 
+def test_an_explanation_names_every_row_of_a_small_result():
+    """Step 8, item 5: asked for the total of each of five regions, Gemma
+    named three. The other two are added from the rows."""
+    rows = [("West", Decimal("2637850.65")), ("South", Decimal("2666060.46")),
+            ("East", Decimal("2595581.51")), ("North", Decimal("2400000.00")),
+            ("Central", Decimal("2300000.00"))]
+    gemma = _Gemma("South leads with 2666060.46, then West with 2637850.65 and East "
+                   "with 2595581.51.")
+    explanation = explain("What is the total order amount for each region?", "SELECT ...",
+                          ["region_name", "total_amount"], rows,
+                          source_columns=("public.orders.amount",), client=gemma)
+    for region, _ in rows:
+        assert region in explanation.text
+    assert explanation.text.startswith("South leads")
+
+
+def test_a_complete_explanation_is_left_as_it_is():
+    rows = [("West", 3), ("East", 2)]
+    said = "West placed 3 orders and East 2."
+    explanation = explain("Orders by region?", "SELECT ...", ["region_name", "orders"], rows,
+                          source_columns=(), client=_Gemma(said))
+    assert explanation.text == said
+
+
 # What Gemma wrote, live on 24 Nov 2026, with the rows it was given and the
 # question as stage 3 left it. The first three were the reason for the check.
 _INVENTED = [
