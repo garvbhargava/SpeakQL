@@ -26,8 +26,16 @@ reached for a question (LLMUnavailable), that is a fault of the run, not a
 wrong answer by Gemma; --retry-gemma asks Gemma again for exactly those
 questions and marks each record it changed "gemma_retried".
 
-These are numbers on the synthetic held-out shapes; the hand-written set is
-step 8's, scored separately.
+These are numbers on the synthetic held-out shapes. The hand-written set
+(§14.1, step 8 item 9) runs through the same pass:
+
+    python -m ml.ablation --questions ml/data/handwritten.jsonl --annotate-dates \
+        --out ablation-handwritten.jsonl
+
+--annotate-dates writes each named period's dates into the question with
+core/dates.py, as stage 3 of the API does before retrieval (the synthetic
+questions already carry them). Every record also keeps the ten tables Model
+A ranks first and the gold statement's tables, for recall@10 (§12.2).
 """
 
 from __future__ import annotations
@@ -56,7 +64,9 @@ def score(conn, permitted, gold: str, sql: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=("test", "dev"), required=True)
+    parser.add_argument("--split", choices=("test", "dev"))
+    parser.add_argument("--questions", help="a JSONL file of question/sql/tables, in place of a split")
+    parser.add_argument("--annotate-dates", action="store_true")
     parser.add_argument("--out", required=True, help="a JSONL file in ml/results")
     parser.add_argument("--no-gemma", action="store_true")
     parser.add_argument("--stage1", default=str(GENERATOR.parent / "generator-stage1"))
@@ -64,6 +74,8 @@ def main() -> None:
     parser.add_argument("--retry-gemma", action="store_true",
                         help="ask Gemma again only where Ollama was unreachable")
     args = parser.parse_args()
+    if bool(args.split) == bool(args.questions):
+        parser.error("give exactly one of --split and --questions")
 
     from sqlalchemy import create_engine, text  # noqa: PLC0415
     from transformers import AutoTokenizer  # noqa: PLC0415
@@ -72,7 +84,8 @@ def main() -> None:
     from core.schema_retriever import EmbeddingRetriever  # noqa: PLC0415
     from core.sql_generator import CodeT5Generator, GemmaGenerator  # noqa: PLC0415
 
-    rows = list(read_jsonl(SYNTH / f"{args.split}.jsonl"))
+    from pathlib import Path  # noqa: PLC0415
+    rows = list(read_jsonl(Path(args.questions) if args.questions else SYNTH / f"{args.split}.jsonl"))
     if args.limit:
         rows = rows[: args.limit]
     out = RESULTS / args.out
@@ -97,6 +110,12 @@ def main() -> None:
         gemma = GemmaGenerator(client)
 
     engine = create_engine(warehouse_dsn(), future=True)
+    if args.annotate_dates:
+        from core.dates import annotate, database_today  # noqa: PLC0415
+        today = database_today(engine)
+        for row in rows:
+            row["asked"], row["question"] = row["question"], annotate(row["question"], today)
+    label = args.split or Path(args.questions).stem
     if args.retry_gemma:
         if gemma is None:
             raise SystemExit("--retry-gemma needs Gemma")
@@ -131,7 +150,11 @@ def main() -> None:
                 continue
             schema = api_schema_context(retriever, columns, row["question"])
             record = {"i": i, "kind": row["kind"], "template": row.get("template"),
-                      "tables_sent": len(schema.tables)}
+                      "tables_sent": len(schema.tables),
+                      "gold_tables": row.get("tables"),
+                      "top10": [s.table for s in retriever.search(row["question"], columns, k=10)]}
+            if row.get("asked"):
+                record["question"] = row["question"]
 
             started = time.monotonic()
             candidate = codet5.generate(row["question"], schema)
@@ -157,7 +180,7 @@ def main() -> None:
 
             sink.write(json.dumps(record) + "\n")
             sink.flush()
-            print(f"{args.split} {i + 1}/{len(rows)} codet5={record['codet5']['ok']} "
+            print(f"{label} {i + 1}/{len(rows)} codet5={record['codet5']['ok']} "
                   f"gemma={record.get('gemma', {}).get('ok')}", flush=True)
     engine.dispose()
 
