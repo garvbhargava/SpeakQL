@@ -1,0 +1,6 @@
+# The web image needs frontend/ and web/ only.
+backend
+**/node_modules
+**/dist
+**/.env
+.git

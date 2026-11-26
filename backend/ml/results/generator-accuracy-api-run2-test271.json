@@ -1,0 +1,111 @@
+{
+  "codet5-small": {
+    "model": "codet5-small, run2, API path, 271 dated questions",
+    "n": 271,
+    "exact": 94,
+    "execution": 127,
+    "valid": 220,
+    "validator": 270,
+    "unrunnable_gold": 0,
+    "errors": 0,
+    "by_kind": {
+      "new phrasing": {
+        "n": 210,
+        "exact": 88,
+        "execution": 115,
+        "valid": 176,
+        "validator": 209,
+        "exact_pct": 41.9,
+        "execution_pct": 54.8,
+        "valid_pct": 83.8,
+        "validator_pct": 99.5
+      },
+      "new shape": {
+        "n": 61,
+        "exact": 6,
+        "execution": 12,
+        "valid": 44,
+        "validator": 61,
+        "exact_pct": 9.8,
+        "execution_pct": 19.7,
+        "valid_pct": 72.1,
+        "validator_pct": 100.0
+      }
+    },
+    "examples": [
+      {
+        "question": "What did each region bring in?",
+        "kind": "new phrasing",
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id GROUP BY r.region_name ORDER BY total_amount DESC",
+        "predicted": "SELECT r.region_name, COUNT(*) AS customers FROM customers AS c JOIN regions AS r ON r.region_id = c.region_id GROUP BY r.region_name ORDER BY customers DESC"
+      },
+      {
+        "question": "Top region for September 2025 (from 2025-09-01 to before 2025-10-01)",
+        "kind": "new phrasing",
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date >= '2025-09-01' AND o.order_date < '2025-10-01' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT r.region_name FROM customers AS c JOIN regions AS r ON r.region_id = c.region_id WHERE c.name = 'September 2025-09-01' AND c.order_date BETWEEN '2025-10-01' AND '2025-10-01' ORDER BY r.region_name"
+      },
+      {
+        "question": "Top region for February 2025 (from 2025-02-01 to before 2025-03-01)",
+        "kind": "new phrasing",
+        "gold": "SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE o.order_date >= '2025-02-01' AND o.order_date < '2025-03-01' GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT r.region_name FROM customers AS c JOIN regions AS r ON r.region_id = c.region_id WHERE c.name = 'February 2025-02-01' AND c.order_date BETWEEN '2025-03-01' AND '2025-03-01' ORDER BY r.region_name"
+      },
+      {
+        "question": "Give me West's sales total",
+        "kind": "new phrasing",
+        "gold": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id JOIN regions AS r ON r.region_id = c.region_id WHERE r.region_name = 'West'",
+        "predicted": "SELECT SUM(o.amount) AS total_amount FROM orders AS o JOIN employees AS e ON e.employee_id = o.employee_id WHERE e.name = 'West'"
+      },
+      {
+        "question": "How many orders did we take in the first quarter of 2025 (from 2025-01-01 to before 2025-04-01)?",
+        "kind": "new phrasing",
+        "gold": "SELECT COUNT(*) AS orders FROM orders WHERE order_date >= '2025-01-01' AND order_date < '2025-04-01'",
+        "predicted": "SELECT COUNT(*) AS orders FROM orders WHERE order_date BETWEEN '2025-01-01' AND '2025-04-01'"
+      },
+      {
+        "question": "How many orders did we take in February 2026 (from 2026-02-01 to before 2026-03-01)?",
+        "kind": "new phrasing",
+        "gold": "SELECT COUNT(*) AS orders FROM orders WHERE order_date >= '2026-02-01' AND order_date < '2026-03-01'",
+        "predicted": "SELECT COUNT(*) AS orders FROM orders WHERE order_date BETWEEN '2026-02-01' AND '2026-03-01'"
+      },
+      {
+        "question": "Which month topped the sales chart?",
+        "kind": "new phrasing",
+        "gold": "SELECT DATE_TRUNC('MONTH', order_date) AS month, SUM(amount) AS total_amount FROM orders GROUP BY month ORDER BY total_amount DESC LIMIT 1",
+        "predicted": "SELECT DATE_TRUNC('MONTH', order_date) AS month, SUM(amount) AS total_amount FROM orders ORDER BY total_amount DESC LIMIT 1"
+      },
+      {
+        "question": "What did each month bring in?",
+        "kind": "new phrasing",
+        "gold": "SELECT DATE_TRUNC('MONTH', order_date) AS month, SUM(amount) AS total_amount FROM orders GROUP BY month ORDER BY month",
+        "predicted": "SELECT month, SUM(amount) AS total_amount FROM orders GROUP BY month ORDER BY total_amount DESC"
+      }
+    ],
+    "seconds": 288.0,
+    "ms_per_question": 1063,
+    "exact_pct": 34.7,
+    "execution_pct": 46.9,
+    "valid_pct": 81.2,
+    "validator_pct": 99.6,
+    "checkpoint": "ml/checkpoints/generator-run2",
+    "checkpoint_sha256": "c631b3991dd35d38e1ee46c3ffd614f3119b0874ba42ffdb8c286aa71bd9f34f",
+    "test_file_sha256": "0310c5dcedd7553a2af4f9b5352c09ab0d45653efbc80f37e6c6ce26de24268e",
+    "measured_on": "synthetic held-out test split (ml/data/synth/test.jsonl)",
+    "inputs": "api",
+    "retriever_sha256": "6885f0bd0b77835b71575de947177db769786d094cef81d8b40bcd927258d035",
+    "tables_sent": {
+      "3": 82,
+      "4": 34,
+      "5": 45,
+      "6": 31,
+      "7": 11,
+      "8": 21,
+      "9": 21,
+      "10": 18,
+      "11": 8
+    },
+    "gold_table_missing": 11,
+    "inputs_over_window": 0
+  }
+}

@@ -1,0 +1,35 @@
+# SpeakQL backend · pinned, because a reproduction note that says "latest" is
+# not a reproduction note. Versions current at the start of the build.
+
+# --- web ---------------------------------------------------------------------
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# --- database ----------------------------------------------------------------
+# No Alembic: sql/*.sql is the schema's source of truth and bootstrap.sh runs it.
+SQLAlchemy==2.0.36
+psycopg[binary]==3.2.3
+
+# --- safety: the AST validator. Nothing else decides whether SQL may run. ----
+sqlglot==26.0.1
+
+# --- auth and secrets --------------------------------------------------------
+# No password hasher: there is no password anywhere in this product.
+PyJWT==2.10.1
+# EmailStr in api/schemas.py needs it. Missing from the first version of this
+# file, which worked on a machine that happened to have it and would not have
+# started in the container.
+email-validator==2.2.0
+# Fernet, for connection credentials at rest (db/crypto.py).
+cryptography==44.0.0
+
+# --- models (added in build phases 3 and 5) ----------------------------------
+# sentence-transformers==3.3.1
+# faiss-cpu==1.9.0
+# torch==2.5.1
+# transformers==4.47.1
+
+# --- tests -------------------------------------------------------------------
+pytest==8.3.4
+httpx==0.28.1

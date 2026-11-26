@@ -147,7 +147,7 @@ the top of the branch, each with its own README. `Full-Stack` holds both, side
 by side:
 
 ```
-SpeakQL/                (the Full-Stack branch)
+SpeakQL/                (main, and the Full-Stack branch)
 ├── backend/            ← the Backend branch    · API, database, safety layers, models
 │   ├── app · api · auth · core · db · logs · sql · ml · scripts · tests
 │   └── README.md
@@ -168,7 +168,7 @@ SpeakQL/                (the Full-Stack branch)
 
 | Branch | Contents | Its README |
 |---|---|---|
-| [`main`](https://github.com/garvbhargava/SpeakQL/tree/main) | This overview | — |
+| [`main`](https://github.com/garvbhargava/SpeakQL/tree/main) | **The complete project**: this overview, `backend/`, `frontend/`, one `docker compose up` | this file |
 | [`Backend`](https://github.com/garvbhargava/SpeakQL/tree/Backend) | API, database layer, the four safety layers, model interfaces | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md) |
 | [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) | The interface — React 18, Vite and Tailwind CSS, both roles, every answer from the real API | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Frontend/README.md) |
 | [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) | Backend and frontend wired together, one `docker compose up` | root and both folders |
@@ -182,21 +182,108 @@ interface. `Full-Stack` is where they meet.
 
 ## Quick start
 
-The whole project runs from the `Full-Stack` branch with Docker:
+`main` holds the complete project: the backend in `backend/`, the interface in
+`frontend/`, and one `docker compose up` that runs them together. (`Full-Stack`
+holds the same; `Backend` and `Frontend` are where each part is developed.)
 
 ```bash
-git clone -b Full-Stack https://github.com/garvbhargava/SpeakQL.git
+git clone https://github.com/garvbhargava/SpeakQL.git
 cd SpeakQL
 ```
 
-Then follow [the Full-Stack README](https://github.com/garvbhargava/SpeakQL/blob/Full-Stack/README.md):
-one `docker compose up` starts the database, the API, Gemma and the
-interface on `http://localhost:5173`. The API's own documentation is at
-`http://localhost:8000/docs`.
+### What you need
 
-The two trained models are not in git. Train them (instructions in the
-Backend README) or copy them into `backend/ml/checkpoints/`; without them
-SpeakQL runs with Gemma alone.
+- Docker Desktop. Its virtual machine needs room for Gemma, which uses about
+  4 GB of memory while it runs; the project laptop gives Docker 7.6 GB.
+- Free disk for the images, the Python packages and Gemma (about 3 GB on its
+  own).
+- The two trained model checkpoints, if you want the full system (step 3).
+
+### Start it
+
+Commands are for Windows PowerShell; on macOS or Linux use `cp` for `copy`.
+
+**1. Get the code.**
+
+```bash
+git clone https://github.com/garvbhargava/SpeakQL.git
+cd SpeakQL
+```
+
+**2. Configure.** Copy the example settings, then open `backend\.env` and
+replace `SECRET_KEY` and `ENCRYPTION_KEY` with two different long random
+strings. The other values work as they are for a local run.
+
+```bash
+copy backend\.env.example backend\.env
+```
+
+**3. The models (optional but recommended).** The trained checkpoints are not
+in git. Copy them into `backend\ml\checkpoints\retriever` and
+`backend\ml\checkpoints\generator`, or train them (see `backend\README.md`,
+"Reproducing"; it takes hours on a CPU). Without them SpeakQL still runs,
+with lexical retrieval and Gemma writing every query, which is slower and
+less accurate.
+
+**4. Start everything.** The first build downloads the images and the Python
+packages and takes a while.
+
+```bash
+docker compose --profile local-llm up -d --build
+```
+
+**5. Fetch Gemma, once** (about 3 GB):
+
+```bash
+docker compose exec llm ollama pull gemma3:4b
+```
+
+**6. Create the databases, roles and the two demo companies, once:**
+
+```bash
+docker compose --profile setup run --rm bootstrap
+```
+
+**7. Open the interface** at `http://localhost:5173` and sign in as
+`garv@northwind.co`, the owner of Northwind Group. There is no password: the
+six-digit sign-in code is printed in the API's log.
+
+```bash
+docker compose logs api | Select-String "SIGN-IN CODE"
+```
+
+(`docker compose logs api | grep "SIGN-IN CODE"` on macOS or Linux.) A second
+company, Harbor Supply, signs in as `owner@harborsupply.co`; each company sees
+only its own warehouse.
+
+### Check it
+
+| Command | What it shows |
+|---|---|
+| `curl http://localhost:8000/api/health` | Each database role, and which models are loaded |
+| `http://localhost:8000/docs` | The API's own documentation |
+| `docker compose exec api pytest` | The backend test suite |
+| `docker compose exec api pytest tests/test_privileges.py -v` | The database permission assertions |
+
+The interface's tests run from `frontend\` with `npm install` and `npm test`
+(Node 20).
+
+### If a port is taken
+
+Every published port can be moved by setting a variable in the same window
+before step 4, for example `$env:WEB_PORT = "5174"` (`export WEB_PORT=5174`
+on macOS or Linux): `WEB_PORT`, `API_PORT`, `DB_PORT` and `LLM_PORT`.
+
+### Stop it
+
+```bash
+docker compose --profile local-llm down
+```
+
+This keeps the data. `docker compose down -v` also deletes the database and
+Gemma's download.
+
+The API's own documentation is at `http://localhost:8000/docs`.
 
 ---
 
@@ -210,7 +297,7 @@ the end-term.
 | `Backend` | ✅ Built to Backend Specification v6.1: the twelve-step pipeline, four safety layers, per-database engines, corrections and merges, uploads into hosted databases, the answer stream, both models trained in-house, and the measured evaluation |
 | `Frontend` | ✅ The React interface: sign-in, Ask with the live pipeline steps, corrections, Databases, People and Merge requests, all from the real API |
 | `Full-Stack` | ✅ Both together, with one `docker compose up` |
-| `Documents` | ✅ Backend Specification v6.1, Complete Logic and the Frontend Specification |
+| `Documents` | ✅ Backend Specification v6.1, Complete Logic, the Frontend Specification and the QA and Evaluation Report |
 
 **Not built, by design:** voice input, CSV and report export, and the merge
 mail digests, which the specification lists as optional extras.
@@ -228,6 +315,7 @@ right.
 | **Backend Specification v6.1** | Architecture, roles, the 12-step pipeline, safety layers, corrections, the API contract (§10), the seeded warehouses (§11.4), tests and the demo script (§14), build order and the work list from the Backend branch (§15) | Source of truth, 17 November 2026. Its appendix records why each change from v6 was made and how it was tested |
 | **Complete Logic** | How every part of the system decides what it decides, with six worked traces and the viva answers | Rewritten for v6.1 |
 | **Frontend Specification** | The design system, every screen, and the test matrix | Opens with a v6.1 change list; every page it touches is marked |
+| **QA and Evaluation Report** | How SpeakQL was tested and every measured result: tests, retrieval, the ablation on hand-written and synthetic questions, the threshold sweep, response times, the panel questions and security checks, the demo, and the limitations | 26 November 2026 |
 | **Backend Plan** · Revision 5 | The design the Backend branch was built to | Superseded by v6.1, kept as a record |
 
 Reading order: Complete Logic first, then the Backend Specification for
