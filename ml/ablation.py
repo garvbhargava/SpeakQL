@@ -21,7 +21,10 @@ split only (D4): the test split's numbers are reported, never tuned on.
     python -m ml.ablation --split dev  --out ablation-dev.jsonl
 
 Gemma takes tens of seconds a question on a CPU, so the run is resumable:
-a question already in the output file is skipped.
+a question already in the output file is skipped. When Ollama could not be
+reached for a question (LLMUnavailable), that is a fault of the run, not a
+wrong answer by Gemma; --retry-gemma asks Gemma again for exactly those
+questions and marks each record it changed "gemma_retried".
 
 These are numbers on the synthetic held-out shapes; the hand-written set is
 step 8's, scored separately.
@@ -58,6 +61,8 @@ def main() -> None:
     parser.add_argument("--no-gemma", action="store_true")
     parser.add_argument("--stage1", default=str(GENERATOR.parent / "generator-stage1"))
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--retry-gemma", action="store_true",
+                        help="ask Gemma again only where Ollama was unreachable")
     args = parser.parse_args()
 
     from sqlalchemy import create_engine, text  # noqa: PLC0415
@@ -92,6 +97,32 @@ def main() -> None:
         gemma = GemmaGenerator(client)
 
     engine = create_engine(warehouse_dsn(), future=True)
+    if args.retry_gemma:
+        if gemma is None:
+            raise SystemExit("--retry-gemma needs Gemma")
+        records = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line]
+        with engine.connect() as conn:
+            conn.execute(text(f"SET statement_timeout = {STATEMENT_TIMEOUT_MS}"))
+            conn.commit()
+            for record in records:
+                if record.get("gemma_error") != "LLMUnavailable":
+                    continue
+                row = rows[record["i"]]
+                schema = api_schema_context(retriever, columns, row["question"])
+                started = time.monotonic()
+                try:
+                    sql = gemma.generate(row["question"], schema).sql
+                    record.pop("gemma_error")
+                except Exception as exc:  # noqa: BLE001
+                    sql, record["gemma_error"] = "", type(exc).__name__
+                record["gemma_ms"] = round(1000 * (time.monotonic() - started))
+                record["gemma"] = score(conn, permitted, row["sql"], sql)
+                record["gemma_retried"] = True
+                print(f"retry {record['i']} gemma={record['gemma']['ok']} "
+                      f"error={record.get('gemma_error')}", flush=True)
+        out.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        engine.dispose()
+        return
     with engine.connect() as conn, out.open("a", encoding="utf-8") as sink:
         conn.execute(text(f"SET statement_timeout = {STATEMENT_TIMEOUT_MS}"))
         conn.commit()
