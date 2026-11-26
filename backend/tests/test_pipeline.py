@@ -259,6 +259,7 @@ def test_an_explanation_names_every_row_of_a_small_result():
     for region, _ in rows:
         assert region in explanation.text
     assert explanation.text.startswith("South leads")
+    assert "North 2,400,000.00" in explanation.text, "added values show two decimals"
 
 
 def test_a_complete_explanation_is_left_as_it_is():
@@ -357,3 +358,36 @@ def test_rounding_scaling_and_shares_still_count_as_grounded():
     assert invented_numbers("South had about 2,666,060, or 2.67 million, a 36.3% share.",
                             "", rows) == []
     assert invented_numbers("South had 2.68 million.", "", rows) == ["2.68 million"]
+
+
+# ====================================================== measures not held ===
+
+from core.coverage import missing_measure  # noqa: E402
+from core.schema_retriever import Column  # noqa: E402
+
+_WAREHOUSE = [Column("public", "customers", "created_at", "date", "when the customer joined"),
+              Column("public", "orders", "amount", "numeric", "the order's value")]
+
+
+@pytest.mark.parametrize("question, term", [
+    ("What is our customer churn rate this quarter?", "churn"),
+    ("How is customer retention trending?", "retention"),
+    ("What is the average salary in the West region?", "salary"),
+])
+def test_a_measure_no_table_records_is_named_with_what_it_would_need(question, term):
+    gap = missing_measure(question, _WAREHOUSE)
+    assert gap is not None and gap.term == term and gap.would_need
+
+
+def test_a_measure_an_uploaded_table_records_is_answerable():
+    uploaded = _WAREHOUSE + [Column("public", "accounts", "churned_on", "date", None)]
+    assert missing_measure("What is our churn rate?", uploaded) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Which region had the highest sales in Q4 2025?",
+    "How many customers joined Northwind during 2025?",
+    "Which supplier provides the largest number of different products?",
+])
+def test_ordinary_questions_name_no_missing_measure(question):
+    assert missing_measure(question, _WAREHOUSE) is None
