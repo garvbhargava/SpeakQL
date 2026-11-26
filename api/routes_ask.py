@@ -61,6 +61,7 @@ from core.executor import OverlaySpec
 from core.explainer import explain
 from core.llm_client import LLMClient
 from core.router import Route, escalate, route
+from core.coverage import missing_measure
 from core.schema_retriever import (
     Column, LexicalRetriever, complete_join_paths, context_for, top_similarity,
 )
@@ -653,6 +654,16 @@ def _schema_for(session, state, granted, question: str, run: _Run):
         run.terminal = ("refusal", schemas.RefusalEvent(
             reason="this database has not been indexed yet",
             would_need="its tables indexed: an owner runs `make reindex`"))
+        return None
+    # A measure no table records (core/coverage.py): refused with the data it
+    # would need, before retrieval can find something near enough to it.
+    gap = missing_measure(question, columns)
+    if gap is not None:
+        run.entry.outcome = Outcome.REFUSED
+        run.entry.refused_by = f"no data for {gap.term}"
+        run.terminal = ("refusal", schemas.RefusalEvent(
+            reason=f"nothing in this database records {gap.term}",
+            would_need=gap.would_need))
         return None
     retrieved = _retrieve(getattr(state, "retriever", None), question, columns)
     # Nothing relevant (§4.1 step 4): even the best table is far from the

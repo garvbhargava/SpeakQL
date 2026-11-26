@@ -116,7 +116,7 @@ def explain(
         # Gemma summarised five regions by naming three (step 8 panel
         # questions). The rest are added from the rows, so they are true.
         text += " In full: " + "; ".join(
-            " ".join(_value(v) for v in row) for row in rows) + "."
+            " ".join(_short(v) for v in row) for row in rows) + "."
 
     return Explanation(
         text=text,
@@ -124,6 +124,14 @@ def explain(
         generated=True,
         model=completion.model,
     )
+
+
+def _short(value) -> str:
+    """A value as the added sentence shows it: 33,390.51, not
+    33,390.514556962025. The rows themselves keep every digit."""
+    if isinstance(value, (float, decimal.Decimal)) and not isinstance(value, bool):
+        return f"{value:,.2f}"
+    return _value(value)
 
 
 def _unnamed_rows(text: str, rows: list[tuple]) -> list[tuple]:
