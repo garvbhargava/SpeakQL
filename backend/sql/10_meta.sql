@@ -51,7 +51,8 @@ CREATE INDEX IF NOT EXISTS people_org_idx ON people (org_id);
 -- built from this row (db/tenant_engine.py), which is what guarantees a
 -- question runs on the database it was about. Three kinds:
 --   internal   a warehouse on this server (the seeded demo warehouses)
---   uploaded   the organisation's own schema inside speakql_uploads
+--   uploaded   a hosted database an upload created (§8.2); before v6.1,
+--              the organisation's own schema inside speakql_uploads
 --   external   an owner-registered database; credentials encrypted at rest,
 --              never returned by any endpoint (§9.3)
 CREATE TABLE IF NOT EXISTS connections (

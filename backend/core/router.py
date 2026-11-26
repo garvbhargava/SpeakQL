@@ -13,10 +13,10 @@ statement below the line is regenerated; a statement that fails the validator
 is refused. Those are different outcomes reached by different components, and
 conflating them would put a model in the safety path.
 
-**The edges are configuration, not guesses** (0.47 and 0.63, the old 0.55
-plus or minus 0.08). The sweep moves them to the knee of served-locally
-against execution accuracy; every CodeT5 confidence is written to query_log
-so it can.
+**The edges are configuration, not guesses** (CONFIDENCE_LOW 0.47 and
+CONFIDENCE_HIGH 0.63). The development-split sweep (§5.2, ml/ablation_report.py)
+measures served-locally against execution accuracy; every CodeT5 confidence is
+written to query_log so it can be measured again on real traffic.
 """
 
 from __future__ import annotations

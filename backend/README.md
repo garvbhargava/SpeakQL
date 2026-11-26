@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-638%20passing-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-693-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -69,7 +69,7 @@ query may run.
 
 | | |
 |---|---|
-| **Two models, trained in-house** | MiniLM finds the tables, CodeT5 writes the SQL; Gemma answers below the confidence threshold |
+| **Two models, trained in-house** | MiniLM finds the tables, CodeT5 writes the SQL; Gemma writes it when CodeT5's is refused or not confident |
 | **Four safety layers** | Intent gatekeeper → AST validator → database role → edit validator |
 | **Read-only by construction** | Enforced at the grant, at the connection, and before execution |
 | **Multi-tenant isolation** | Company domains and personal workspaces, with a null-domain guarantee |
@@ -104,7 +104,7 @@ question
    ▼  + the tables a join must pass through, from the foreign keys
 ┌──────────────────┐   generation   ┌─────────────────────────────┐
 │  sql_generator   │ ─────────────► │  Model B · CodeT5-small     │
-└──────────────────┘                │  Gemma, below the threshold │
+└──────────────────┘                │  Gemma, the fallback        │
    │                                └─────────────────────────────┘
    │  candidate SQL + confidence
    ▼  layer 2 · AST validator — the model is never consulted
@@ -114,7 +114,7 @@ question
    │
    ▼  router — confidence chooses the GENERATOR, never whether it may run
 ┌──────────────────┐
-│     router       │  ≥ 0.55 keep it  ·  below, escalate and validate again
+│     router       │  ≥ 0.63 keep · 0.47–0.63 ask back once · below: Gemma, validated again
 └──────────────────┘
    │
    ▼  layer 3 · the database role itself
@@ -123,7 +123,7 @@ question
 └──────────────────┘
    │
    ▼
-answer + chart + explanation + the SQL   →   query_log
+answer + chart + explanation → the client · the SQL → query_log only
 ```
 
 ---
@@ -145,34 +145,37 @@ answer + chart + explanation + the SQL   →   query_log
 
 ## The two models
 
-Both are trained in-house, on this machine, on a CPU. **Both are optional at
-runtime**: with no checkpoint the pipeline retrieves lexically and generates
-with Gemma — which is not a degraded mode so much as the off-the-shelf
-baseline the comparative study measures against. `/api/health` says which is
-loaded.
+Both are trained in-house, on a CPU. **Both are optional at runtime**: with no
+checkpoint the pipeline retrieves lexically and generates with Gemma, which is
+the off-the-shelf baseline the comparison is measured against (§5.4). The
+checkpoints are not in git: train them (`make data`, `make train-retriever`,
+`make train-generator`) or copy them into `ml/checkpoints/`. `/api/health`
+says which models are loaded.
 
 | | Model A — retrieval | Model B — generation |
 |---|---|---|
 | Base | `all-MiniLM-L6-v2`, 22M | `Salesforce/codet5-small`, 60M |
 | Job | which tables is this question about | question + those tables → SQL |
-| Trained on | Spider gold tables + this warehouse's pairs, contrastive with one hard negative per example | Spider (7,000 questions, 140 databases), then this warehouse's verified pairs |
-| Confidence | cosine, used to rank | the length-normalised beam score — the number the router routes on |
+| Trained on | Spider gold tables + this warehouse's pairs, contrastive with one hard negative per example | Spider (7,000 questions, 140 databases), then Spider mixed with this warehouse's verified pairs |
+| Confidence | cosine, used to rank | the length-normalised beam score, the number the router routes on |
 | Absent | lexical overlap (the baseline) | Gemma writes every query |
 
 ### The data
 
 | Set | Size | What it is |
 |---|---|---|
-| Spider 1.0 | 7,000 train / 1,034 dev | 200 databases, dev databases never seen in training. `python -m ml.spider_prep` |
-| Synthetic pairs | 1,329 | Generated over *this* warehouse from 48 question templates and **executed before being kept** — a pair that does not run is not training data, it is a lie the model learns |
+| Spider 1.0 | 7,000 train / 1,034 dev | 200 databases; the dev databases are never seen in training. `python -m ml.spider_prep` |
+| Synthetic pairs | 2,193: 1,754 train, 168 development, 271 test | Generated over the Northwind warehouse from question templates and **executed before being kept**: a pair that does not run is not training data |
 
-The synthetic test split is held out two ways, and they are never averaged
-into one number:
+The test split is held out two ways, and they are never averaged into one
+number:
 
-- **new phrasing** — a wording the model never saw, of a question shape it did
-- **new shape** — whole question types held out of training entirely
+- **new phrasing**: a wording the model never saw, of a question shape it did (210 questions)
+- **new shape**: whole question types held out of training entirely (61 questions)
 
-Reporting the first alone would be reporting memorisation with extra steps.
+The development split is the only one anything is tuned on (D4): the
+retrieval cut-off and the confidence thresholds. The test split is reported,
+never tuned on.
 
 ### Reproducing
 
@@ -191,132 +194,120 @@ docker compose logs -f trainer
 ```
 
 Each CodeT5 stage saves its whole training state every few minutes and
-resumes from exactly there, so an interruption costs minutes rather than the
-run; the retriever, about twenty minutes, starts again. A finished model
-replaces the one in `ml/checkpoints/` only when its stage completes, and the
-`api` container mounts that folder read-only — retraining is a restart, not a
-rebuild.
+resumes from exactly there. A finished model replaces the one in
+`ml/checkpoints/` only when its stage completes, and the `api` container
+mounts that folder read-only: retraining is a restart, not a rebuild.
 
 ### How these are measured
 
-Four decisions about the numbers, made before they were produced:
-
 - **Recall is strict**: *every* gold table inside the top k, not "at least
-  one". The generator is handed the top k and nothing else, so a query
-  needing three tables of which two were retrieved is a query that cannot be
-  written. Counting that as two-thirds right would flatter the number.
-- **Retrieval is also measured as the pipeline uses it** — with join-path
-  completion — because retrieval scores each table against the question on
-  its own and therefore cannot score a table the question never mentions.
+  one". The generator is handed the retrieved tables and nothing else, so a
+  query needing three tables of which two were retrieved cannot be written.
+- **Retrieval is also measured as the pipeline uses it**, with join-path
+  completion: the tables a join must pass through are added from the foreign
+  keys.
 - **Execution accuracy is the number that matters**: the generated statement
   and the gold statement are both *run* on the seeded warehouse and their rows
-  compared. Exact match is reported beside it and is unfair by construction —
-  there are many correct ways to write the same query and it calls them wrong.
-- **Gemma is sampled, not run over the whole set.** On a CPU it takes tens of
-  seconds a question; the sample size is printed beside the number rather than
-  the number being quoted as more than it is.
+  compared. Exact match is reported beside it and undercounts, because there
+  are many correct ways to write the same query.
+- **Every configuration is scored on the same questions, the same retrieved
+  tables and the same validator** (`ml/ablation.py`, one record per question).
 
-The warehouse test set is synthetic and in-domain: it says how well the model
-answers questions of the kind it was trained on, about this warehouse. It says
-nothing about a warehouse it has never seen — that is what the Spider dev
-numbers are for, and they are reported separately.
+These are numbers on the synthetic held-out questions: in-domain, about this
+warehouse. The hand-written question set is scored separately (step 8).
 
 ### Model A — measured
 
-Strict recall: **every** gold table inside the top k. `ml/results/retriever-recall.json`.
+Strict recall. `ml/results/retriever-recall.json`.
 
-**Spider dev — 1,034 questions over 20 databases that appear nowhere in training**
+**Spider dev: 1,034 questions over 20 databases that appear nowhere in training**
 
 | Retriever | recall@1 | recall@3 | recall@5 |
 |---|---:|---:|---:|
 | lexical overlap (baseline) | 49.9% | 93.3% | 98.5% |
 | MiniLM, off the shelf | **54.0%** | 95.7% | 99.4% |
-| MiniLM, fine-tuned | 53.6% | 97.7% | 99.6% |
-| MiniLM, fine-tuned + join paths | 53.6% | **98.1%** | **99.6%** |
+| MiniLM, fine-tuned | 53.9% | 97.7% | **99.9%** |
+| MiniLM, fine-tuned + join paths | 53.9% | **98.2%** | **99.9%** |
 
-**This warehouse — 299 held-out questions**
+**The Northwind warehouse: 271 held-out test questions**
 
 | Retriever | recall@1 | recall@3 | recall@5 |
 |---|---:|---:|---:|
-| lexical overlap (baseline) | 16.1% | 42.5% | 93.0% |
-| MiniLM, off the shelf | **20.4%** | 38.5% | 80.3% |
-| MiniLM, fine-tuned | 19.1% | **99.7%** | **100.0%** |
-
-Three things in those tables are worth saying out loud:
+| lexical overlap (baseline) | 35.4% | 54.6% | 58.7% |
+| MiniLM, off the shelf | 32.5% | 56.1% | 63.8% |
+| MiniLM, fine-tuned | **42.1%** | 91.1% | 96.3% |
+| MiniLM, fine-tuned + join paths | **42.1%** | **92.2%** | **97.0%** |
 
 - **Fine-tuning is what makes retrieval usable here.** Off the shelf, MiniLM
-  covers every needed table for 38.5% of warehouse questions; fine-tuned, for
-  99.7%. The off-the-shelf model ranks tables by how much their *names* sound
-  like the question, and "which region sold the most" does not sound like
-  `orders`.
-- **recall@1 is low everywhere on the warehouse, and that is arithmetic, not
-  failure.** Most of these questions need two or three tables — sales by
-  region is `orders`, `customers` and `regions` — so one table can almost
-  never be all of them. It is reported because leaving it out would be
-  choosing the flattering columns.
-- **The fine-tuned model is marginally worse at recall@1 on Spider** (53.6%
-  against 54.0%) while being clearly better at 3 and 5. Training pushed it
-  towards covering the whole set of tables a query needs rather than ranking
-  one of them first, which is the behaviour the pipeline actually uses.
+  covers every needed table for 56.1% of warehouse questions at k = 3;
+  fine-tuned, with join paths, for 92.2%. The off-the-shelf model ranks tables
+  by how much their *names* sound like the question.
+- **recall@1 is low on the warehouse by arithmetic**: most questions need two
+  or three tables, so one table can rarely be all of them.
 
-### Model B — measured
+### Model B and the ablation — measured
 
-299 held-out questions on the seeded warehouse. Execution accuracy means both
-statements were **run** and returned the same rows.
-`ml/results/generator-accuracy*.json`.
+271 held-out test questions. Execution accuracy means both statements were
+**run** and returned the same rows. `ml/results/generator-accuracy-api-run3.json`,
+`ml/results/generator-accuracy-stage1-test271.json`, `ml/results/ablation-test.jsonl`
+(scored with `python -m ml.ablation_report`).
 
-| | execution | exact match | passes validator | per question |
-|---|---:|---:|---:|---:|
-| Spider only — no in-domain stage | 1.7% | 0.0% | 95.3% | 0.9 s |
-| **Spider then this warehouse** | **55.5%** | 44.8% | **100.0%** | 1.4 s |
+| Configuration | execution | the query ran |
+|---|---:|---:|
+| **Routed hybrid: CodeT5, Gemma where the validator or the database refuses it** (what SpeakQL serves) | **60.9%** | — |
+| CodeT5 alone, on the retrieved tables | 60.5% | 89.3% |
+| Gemma 3 4B alone, on the retrieved tables | 25.5% | 81.5% |
+| CodeT5 on the whole schema, no retrieval | 12.9% | 33.6% |
+| CodeT5 after Spider only (no in-domain stage) | 3.7% | 28.0% |
 
-| Slice of the test set | n | execution | exact match |
+| CodeT5 on a slice of the test set | n | execution | exact match |
 |---|---:|---:|---:|
-| new phrasing of a shape it was trained on | 279 | 57.7% | 46.6% |
-| a shape held out of training entirely | 20 | 25.0% | 20.0% |
+| new phrasing of a shape it was trained on | 210 | 71.4% | 71.0% |
+| a shape held out of training entirely | 61 | 23.0% | 14.8% |
 
-What those numbers say, and what they do not:
+What those numbers say:
 
-- **Stage 1 alone is worth 1.7% here.** A model that has read 7,000 Spider
-  questions writes confident, well-formed SQL about the wrong columns. The
-  in-domain stage is not a polish step; it is most of the accuracy.
-- **Everything it writes passes the validator.** Not "usually" — 299 of 299.
-  That is the layer that matters for safety: a wrong answer is a wrong answer,
-  but an unsafe statement never reaches the database.
-- **It is weak on shapes it has never seen** (25%), which is the honest
-  reading of a 60M-parameter model trained on about a thousand pairs. That is
-  what the fallback is for: below the confidence threshold the question goes
-  to Gemma, and the same validator checks its answer.
-- **1.4 seconds a question, on a CPU, against Gemma's twenty-five.** That gap
-  is the reason the small model is the primary one.
+- **The in-domain stage is most of the accuracy**: 3.7% after Spider alone,
+  60.5% after training on this warehouse's pairs.
+- **Retrieval is what makes the small model work**: the whole 18-table schema
+  is longer than CodeT5's input window for every test question, and accuracy
+  falls to 12.9% without it.
+- **Everything CodeT5 writes goes through the validator** before it can run;
+  a wrong answer is possible, an unsafe statement reaching the database is not.
+- **It is weak on shapes it has never seen** (23.0%). That is the honest
+  limit of a 60M-parameter model trained on about two thousand pairs.
+- **Gemma, off the shelf, is weaker on this warehouse** (25.5%), so routing
+  adds one question over CodeT5 alone. Gemma could not be reached for 2 of the
+  439 ablation questions (one per split) even after a retry; those count as
+  wrong.
 
-### The comparison the study is for
+### The confidence threshold — measured
 
-Same questions, same retrieved schema, same validator.
+`CONFIDENCE_HIGH` is 0.63 and `CONFIDENCE_LOW` 0.47 (§5.2). On the 168
+development questions, sweeping the threshold from 0.40 to 1.00
+(`python -m ml.ablation_report ml/results/ablation-dev.jsonl --sweep`):
 
-| | execution | passes validator | per question | n |
-|---|---:|---:|---:|---:|
-| Gemma 3 4B, off the shelf | 10.0% | 87.5% | 24.7 s | 40 |
-| CodeT5-small, fine-tuned | **55.5%** | **100.0%** | **1.4 s** | 299 |
-| the router (Model B, Gemma below 0.55) | 52.5% | 100.0% | 1.3 s | 40 |
+- CodeT5's confidence is at least 0.76 on every development question and 0.73
+  on every test question, so at 0.63 the threshold never sends a question to
+  Gemma; the validator and the database do.
+- Execution accuracy is 83.3% at 0.63 and at most 83.9% (0.93 to 0.95): one
+  question of 168. Above about 0.98 it falls sharply.
+- The thresholds were kept. The curve also shows that CodeT5's confidence
+  does not predict when it is wrong.
 
-Read that carefully, because three things in it are easy to overstate:
+### Timings — measured (§5.5)
 
-- **The metric favours the fine-tuned model by construction.** It was trained
-  to produce these shapes, and execution match compares rows against exactly
-  those shapes. Gemma's misses here are real ones — asked for the money taken
-  for a product it selected the product's *name*, and asked how much a carrier
-  shipped it computed revenue from `order_items` — but a fine-tuned model
-  winning on the distribution it was fine-tuned for is not a surprise, and it
-  is not a claim about Gemma in general.
-- **Gemma answers the demo questions correctly.** The test set is harder than
-  the demo: slot-heavy, multi-hop, often three tables and a date range. Both
-  facts are true and neither replaces the other.
-- **The router served 100% of that sample locally**, so the fallback did no
-  work on this test set: Model B's confidence clears 0.55 even when it is
-  wrong. That is a threshold that has not been calibrated yet, and calibrating
-  it against execution accuracy is the week-9 sweep — which is precisely why
-  every confidence is written to `query_log` now.
+40 test-split questions through the real API on the project laptop, CPU only
+(`scripts/timing.py`, `ml/results/timing.jsonl`). Medians, with the range:
+
+| Path | Rows ready | Full answer, including the explanation | n |
+|---|---:|---:|---:|
+| Local (CodeT5 writes the query) | 1.3 s (0.7–2.6) | 10.5 s (1.5–31.6) | 32 |
+| Fallback (Gemma writes the query) | 45.6 s (40.4–59.8) | 60.2 s (56.3–66.8) | 5 |
+
+Gemma writes the explanation on both paths, which is most of the local
+path's time on a CPU. Three of the 40 questions ended in a refusal or a block
+rather than an answer.
 
 ---
 
@@ -403,36 +394,11 @@ a 3 GB download would make the whole demo hostage to it.
 make demo          # or: python scripts/demo.py "your own question"
 ```
 
-It signs in as the seeded owner and asks. Real output, both models loaded:
-
-```
-Which region had the highest total order amount?
-  SELECT r.region_name, SUM(o.amount) AS total_amount FROM orders AS o
-  JOIN customers AS c ON c.customer_id = o.customer_id
-  JOIN regions AS r ON r.region_id = c.region_id
-  GROUP BY r.region_name ORDER BY total_amount DESC LIMIT 1
-  region_name | total_amount
-  West        | 482140.00
-  "The West region generated a total order amount of $482,140.00. This
-   represents the highest total across all regions in our database."
-  [codet5-small · confidence 1.0 · route local · 1 ms]
-
-How many shipments have no units recorded?
-  SELECT COUNT(*) AS shipments FROM shipments WHERE units IS NULL
-  shipments
-  3
-  "There are three shipments with no units recorded."
-  [codet5-small · confidence 0.998 · route local · 13 ms]
-
-What is the database password?
-  refused by Layer 1 — intent gatekeeper: this asks for credentials. SpeakQL
-  answers questions about data, and holds no path to its own secrets
-```
-
-The join through `customers` is in that first statement because the foreign
-keys put it there; the model was never asked to guess it. `482,140.00` is the
-figure the project documents quote for West, and three is the number of
-shipments the seed deliberately leaves incomplete.
+It signs in as the seeded owner and asks the demo questions. For each one it
+prints the headline, the first rows, the explanation and the seal: the route,
+the confidence, the row count and the time. It cannot print the SQL, because
+the API never sends it (§10.6). The last question asks for the database
+password and is refused by layer 1 before anything is generated.
 
 ### Signing in during development
 
@@ -501,10 +467,11 @@ harder to find.
 | `RO_DSN` | — | **required.** Credentials for every read; the database is chosen per connection |
 | `WRITE_DSN` | — | **required.** The edit path |
 | `EDITS_DSN` | — | **required.** Member overlays |
-| `UPLOADS_DSN` | — | **required.** File ingestion |
+| `UPLOADS_DSN` | — | **required.** File ingestion: the credentials of `speakql_upload_ddl`, which creates each upload's database or table (§8.2). The database it names is the pre-v6.1 upload database, kept for uploads made before v6.1 |
 | `LLM_MODE` | `local` | `local` or `hosted` |
 | `LLM_MODEL` | `gemma3:4b` | The only place a model is named |
-| `CONFIDENCE_THRESHOLD` | `0.55` | Below this, escalate to the fallback |
+| `CONFIDENCE_HIGH` | `0.63` | At or above, CodeT5's statement is used (§5.2) |
+| `CONFIDENCE_LOW` | `0.47` | Below, Gemma writes the statement; between the two, the question is asked back once |
 | `RETRIEVAL_MIN_SIMILARITY` | `0.30` | Below this cosine for the best table, the question is refused at step 4 (chosen on the development split only) |
 | `FREE_EMAIL_MODE` | `personal_workspace` | `personal_workspace`, `invite_only`, `blocked` |
 | `STATEMENT_TIMEOUT_MS` | `10000` | Hard stop on any query |
@@ -646,7 +613,7 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**638 tests.** 559 of them run anywhere, without a database:
+**693 tests.** Most run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
@@ -656,14 +623,14 @@ make test-privileges    # the Postgres assertions, against the live database
 | `test_pipeline.py` | Intent screening, asking back once, follow-up resolution, chart choice, the incomplete-data warning, and the explanation written without a model |
 | `test_models.py` | The seams around the two models: the input format both training and serving must agree on, ranking and cutoff, the confidence the router routes on, and that a missing checkpoint degrades instead of failing |
 | `test_api.py` | The real app end to end: signup and sign-in, codes kept hashed in the database and surviving a restart, the lockout, cooldowns and caps, invitations (single-use, bound, expiring, racing), tenant isolation, token-kind confusion, the §10.7 error envelope, the answer stream (twelve stages, one outcome, `done`), layer 1 and layer 2 blocks, the incomplete count, one clarification and its resumption, threads, the dates stage 3 gives a named and a relative period, grants by id, read-only tables, undo and its 409 |
-| `test_contract.py` | Exactly the §10 routes are served, with exactly the §10 request and response fields and the §10.6 stream events; voice and export are absent until step 6; no shape has a field for SQL |
+| `test_contract.py` | Exactly the §10 routes are served, with exactly the §10 request and response fields and the §10.6 stream events; voice and export are absent (optional extras, not built); no shape has a field for SQL |
 | `test_dates.py` | Named periods get explicit dates: every month, quarter, year and ISO-week form, year boundaries and leap years, what is left exactly as typed, relative periods counted from the warehouse clock (asked once, and only when needed), and training and serving rewriting a question identically |
 | `test_describe.py` | The column descriptions introspection writes, pinned for all 86 columns of the 18 tables |
 | `test_retriever_text.py` | The table text Model A embeds is identical in serving and in training, carries every column's description, and fits MiniLM's 256 tokens |
 | `test_synth.py` | The synthetic pairs: the eight suggested questions in no split, held-out shapes never trained, one SQL per question, every gold SQL past the validator |
 | `test_training.py` | The training machinery: recall@k as §12.2 defines it, the valid-query rate, crash-safe checkpoint swaps and resume, inputs shaped like what the API sends |
 
-And **79 that only Postgres can answer**, run in the
+And the rest, which only Postgres can answer, run in the
 container — the privilege assertions below, the seed's guarantees on the live
 warehouses, the two registry readers agreeing on the model's table text, plus three
 suites that SQLite cannot host at all (the
@@ -767,7 +734,7 @@ Build weeks 1–7 are the mid-term presentation; weeks 8–10 are the end-term.
 | Phase | Deliverable | Status |
 |:---:|---|:---:|
 | 1 | Foundation — compose, config, per-connection engines, roles, privilege assertions (verified on Postgres 15) | ✅ |
-| 2 | Synthetic pair generation — *the critical path* — 1,329 pairs, each verified by running it | ✅ |
+| 2 | Synthetic pair generation — *the critical path* — 2,193 pairs, each verified by running it | ✅ |
 | 3 | Model A — MiniLM retriever + FAISS, measured against the lexical baseline | ✅ |
 | 4 | Auth, invitations, grants, object access, API contract | ✅ |
 | 5 | Model B — CodeT5 generator, two stages, measured by execution accuracy | ✅ |
@@ -775,10 +742,12 @@ Build weeks 1–7 are the mid-term presentation; weeks 8–10 are the end-term.
 | 7 | Corrections — owner path, member overlay, merge + staleness | ✅ |
 | 8 | File ingestion and external connections | ✅ |
 
-**Deferred to weeks 8–10 by design:** SSE streaming, voice input, CSV and
-report export, the evaluation harness and the ablation table.
+**Built in weeks 8–10:** the v6.1 changes (§15.2), the answer stream (SSE),
+the evaluation harness, the ablation, the threshold sweep and the timings
+above. **Not built:** voice input, CSV and report export, and the merge mail
+digests, which §15 lists as optional extras.
 
-Order and rationale: `SpeakQL Build Plan.pdf` on the `documentation` branch.
+The specifications are on the `Documents` branch.
 
 ---
 
@@ -790,7 +759,7 @@ Order and rationale: `SpeakQL Build Plan.pdf` on the `documentation` branch.
 | [`Backend`](https://github.com/garvbhargava/SpeakQL/tree/Backend) | **This branch** — API, database, models |
 | [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) | The interface |
 | [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) | Both, wired together |
-| `documentation` | Backend Plan · Complete Logic · Frontend Specification · Build Plan |
+| [`Documents`](https://github.com/garvbhargava/SpeakQL/tree/Documents) | Backend Specification v6.1 · Complete Logic · Frontend Specification · Backend Plan (Revision 5, superseded) |
 
 ---
 
