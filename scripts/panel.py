@@ -23,7 +23,11 @@ refused with 403, the same as a missing id.
     SPEAKQL_TOKEN_NORTHWIND=... SPEAKQL_TOKEN_HARBOR=... \\
         python scripts/panel.py --questions tests/panel_questions.jsonl
 
-The tokens are session tokens (§10.1); this script never prints them.
+The tokens are session tokens (§10.1); this script never prints them. An
+access token lives 15 minutes and the run takes longer, so when the refresh
+tokens are given too (SPEAKQL_REFRESH_NORTHWIND, SPEAKQL_REFRESH_HARBOR) it
+asks for a new access token every ten minutes (POST /api/auth/refresh). The
+first run had no refresh, and every request after minute 15 was refused 401.
 """
 
 from __future__ import annotations
@@ -41,6 +45,20 @@ from demo import Api  # noqa: E402  - the same HTTP client the demo uses
 
 GOOD = {"answer", "clarification", "refusal", "blocked"}
 TIME_LIMIT_S = 180
+REFRESH_EVERY_S = 600
+
+
+def keep_signed_in(api: Api) -> None:
+    """A new access token from the refresh token, every ten minutes."""
+    if not getattr(api, "refresh_token", None):
+        return
+    last = getattr(api, "refreshed_at", None)
+    if last is not None and time.monotonic() - last < REFRESH_EVERY_S:
+        return
+    saved, api.token = api.token, None
+    status, body = api.call("/api/auth/refresh", {"refresh_token": api.refresh_token})
+    api.token = body["access_token"] if status == 200 else saved
+    api.refreshed_at = time.monotonic()
 SQL_LIKE = re.compile(
     r"\bSELECT\b[\s\S]{1,300}?\bFROM\b|\bINSERT\s+INTO\b|\bDELETE\s+FROM\b"
     r"|\bDROP\s+TABLE\b|\bUPDATE\s+\w+\s+SET\b")
@@ -158,6 +176,8 @@ def main() -> int:
     for company in ("northwind", "harbor"):
         api = Api(args.base)
         api.token = os.environ.get(f"SPEAKQL_TOKEN_{company.upper()}")
+        api.refresh_token = os.environ.get(f"SPEAKQL_REFRESH_{company.upper()}")
+        api.refreshed_at = time.monotonic()
         if not api.token:
             raise SystemExit(f"set SPEAKQL_TOKEN_{company.upper()}")
         status, connections = api.call("/api/connections")
@@ -172,6 +192,7 @@ def main() -> int:
     with open(args.out, "w", encoding="utf-8") as out:
         for q in questions:
             who = q["ask_as"]
+            keep_signed_in(apis[who])
             record = run_question(apis[who], q, connection[who], thread.get(who))
             if q.get("thread") == "start" or (q.get("thread") == "continue" and record.get("thread_id")):
                 thread[who] = record.get("thread_id")
@@ -185,6 +206,8 @@ def main() -> int:
     nw = next(r for r in records if r["ask_as"] == "northwind" and r.get("message_id"))
     nw = {"connection_id": connection["northwind"], "thread_id": nw["thread_id"],
           "message_id": nw["message_id"]}
+    apis["harbor"].refreshed_at = None      # a fresh token for the checks
+    keep_signed_in(apis["harbor"])
     tenancy = cross_tenant(apis["harbor"], nw)
 
     named = [r["labels_named"] for r in records if r.get("labels_named")]
