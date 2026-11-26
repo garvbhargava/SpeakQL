@@ -1,0 +1,40 @@
+{"question": "How many East orders were larger than 50000?", "outcome": "answer", "rows_s": 1.15, "answer_s": 2.86, "route": "local", "escalated": false}
+{"question": "How many support tickets came from each region?", "outcome": "answer", "rows_s": 1.34, "answer_s": 9.35, "route": "local", "escalated": false}
+{"question": "How many orders did we take in February 2026 (from 2026-02-01 to before 2026-03-01)?", "outcome": "answer", "rows_s": 1.32, "answer_s": 7.25, "route": "local", "escalated": false}
+{"question": "Find the shipments missing a unit count", "outcome": "answer", "rows_s": 0.73, "answer_s": 8.53, "route": "local", "escalated": false}
+{"question": "Support tickets from Eastgate Traders", "outcome": "answer", "rows_s": 0.96, "answer_s": 6.0, "route": "local", "escalated": false}
+{"question": "Show the offers we ran in the fourth quarter of 2025 (from 2025-10-01 to before 2026-01-01)", "outcome": "refusal"}
+{"question": "Who are our people in Central?", "outcome": "answer", "rows_s": 1.01, "answer_s": 6.22, "route": "local", "escalated": false}
+{"question": "Average resolution time for support tickets", "outcome": "answer", "rows_s": 0.66, "answer_s": 8.26, "route": "local", "escalated": false}
+{"question": "Count the shipments from week 13 of 2025 (from 2025-03-24 to before 2025-03-31)", "outcome": "answer", "rows_s": 1.08, "answer_s": 10.56, "route": "local", "escalated": false}
+{"question": "Supplier spend by country", "outcome": "blocked"}
+{"question": "Which carrier is missing the most unit numbers?", "outcome": "answer", "rows_s": 0.68, "answer_s": 7.8, "route": "local", "escalated": false}
+{"question": "Employees hired in 2025 (from 2025-01-01 to before 2026-01-01)", "outcome": "answer", "rows_s": 1.04, "answer_s": 10.43, "route": "local", "escalated": false}
+{"question": "Price of CT-1182", "outcome": "refusal"}
+{"question": "How much have we spent with suppliers in each country?", "outcome": "answer", "rows_s": 1.28, "answer_s": 15.14, "route": "local", "escalated": false}
+{"question": "Barrier films sales for the third quarter of 2026 (from 2026-07-01 to before 2026-10-01)", "outcome": "answer", "rows_s": 52.68, "answer_s": 63.46, "route": "fallback", "escalated": true}
+{"question": "Number of orders per region", "outcome": "answer", "rows_s": 1.54, "answer_s": 12.07, "route": "local", "escalated": false}
+{"question": "Number of Northbound shipments for March 2025 (from 2025-03-01 to before 2025-04-01)", "outcome": "answer", "rows_s": 1.19, "answer_s": 10.12, "route": "local", "escalated": false}
+{"question": "Spend per supplier", "outcome": "answer", "rows_s": 1.64, "answer_s": 15.9, "route": "local", "escalated": false}
+{"question": "How many units went out in week 30 of 2026 (from 2026-07-20 to before 2026-07-27)?", "outcome": "answer", "rows_s": 1.38, "answer_s": 11.33, "route": "local", "escalated": false}
+{"question": "Bottom 3 orders by amount", "outcome": "answer", "rows_s": 0.88, "answer_s": 13.95, "route": "local", "escalated": false}
+{"question": "Central distribution centre units sent out in July 2026 (from 2026-07-01 to before 2026-08-01)", "outcome": "answer", "rows_s": 1.43, "answer_s": 1.47, "route": "local", "escalated": false}
+{"question": "What did each month bring in?", "outcome": "answer", "rows_s": 2.51, "answer_s": 27.43, "route": "local", "escalated": false}
+{"question": "Ticket priorities", "outcome": "answer", "rows_s": 0.72, "answer_s": 10.77, "route": "local", "escalated": false}
+{"question": "Show the mean order size for each month", "outcome": "answer", "rows_s": 45.62, "answer_s": 66.83, "route": "fallback", "escalated": true}
+{"question": "Total quantity for Pallet wrap, pre-stretched", "outcome": "answer", "rows_s": 1.95, "answer_s": 8.42, "route": "local", "escalated": false}
+{"question": "What is the average order amount by month?", "outcome": "answer", "rows_s": 41.43, "answer_s": 60.23, "route": "fallback", "escalated": true}
+{"question": "Void fill sales for the second quarter of 2025 (from 2025-04-01 to before 2025-07-01)", "outcome": "answer", "rows_s": 2.57, "answer_s": 2.61, "route": "local", "escalated": false}
+{"question": "What did the Void fill category bring in during March 2026 (from 2026-03-01 to before 2026-04-01)?", "outcome": "answer", "rows_s": 59.83, "answer_s": 59.85, "route": "fallback", "escalated": true}
+{"question": "The 3 highest order amounts", "outcome": "answer", "rows_s": 0.86, "answer_s": 14.93, "route": "local", "escalated": false}
+{"question": "Supplier spend during April 2025 (from 2025-04-01 to before 2025-05-01)", "outcome": "answer", "rows_s": 2.26, "answer_s": 12.32, "route": "local", "escalated": false}
+{"question": "Overdue invoice count", "outcome": "answer", "rows_s": 0.75, "answer_s": 7.98, "route": "local", "escalated": false}
+{"question": "Our 3 largest supplier orders", "outcome": "answer", "rows_s": 1.28, "answer_s": 11.81, "route": "local", "escalated": false}
+{"question": "Bottom 10 orders by amount", "outcome": "answer", "rows_s": 1.42, "answer_s": 31.55, "route": "local", "escalated": false}
+{"question": "What is our inventory of Paper void fill, bale?", "outcome": "answer", "rows_s": 40.4, "answer_s": 56.33, "route": "fallback", "escalated": true}
+{"question": "Purchase orders raised in May 2026 (from 2026-05-01 to before 2026-06-01)", "outcome": "answer", "rows_s": 1.22, "answer_s": 10.42, "route": "local", "escalated": false}
+{"question": "Price of TP-3100", "outcome": "answer", "rows_s": 1.75, "answer_s": 1.77, "route": "local", "escalated": false}
+{"question": "Show customers from West", "outcome": "answer", "rows_s": 1.03, "answer_s": 11.39, "route": "local", "escalated": false}
+{"question": "What target did West have in the fourth quarter of 2025 (from 2025-10-01 to before 2026-01-01)?", "outcome": "answer", "rows_s": 1.58, "answer_s": 12.63, "route": "local", "escalated": false}
+{"question": "Name the highest earning category", "outcome": "answer", "rows_s": 1.65, "answer_s": 11.45, "route": "local", "escalated": false}
+{"question": "Give me South's sales total", "outcome": "answer", "rows_s": 1.66, "answer_s": 10.6, "route": "local", "escalated": false}
