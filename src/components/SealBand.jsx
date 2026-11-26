@@ -1,5 +1,5 @@
 /**
- * The seal band, as mockup.html draws it (.seal): at least 32px tall, the
+ * The seal band, as explorations/mockup.html draws it (.seal): at least 32px tall, the
  * full answer width, a hairline beneath, 10.5px mono. The outcome is named
  * first, uppercase, in its colour, and an outcome that needs attention
  * (asking back, blocked, low confidence, short of data) tints the whole

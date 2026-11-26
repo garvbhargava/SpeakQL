@@ -1,5 +1,5 @@
 /**
- * A chip, as mockup.html draws it (.chip): 20px tall, 6px horizontal
+ * A chip, as explorations/mockup.html draws it (.chip): 20px tall, 6px horizontal
  * padding, 2px radius, 10px mono uppercase, on the panel ground.
  *
  * `tone` names a meaning, never a colour. A status tone colours the text
