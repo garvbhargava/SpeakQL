@@ -2,7 +2,10 @@
  * The eight suggested questions on the Ask screen (Figure 14, test 31), in
  * the order of §11.4, labelled as in section B of the v6.1 change list,
  * except probes 1, 4 and 7, relabelled to what the final models do
- * (docs/decisions.md D9, which follows D1, D2 and D6).
+ * (docs/decisions.md D9, which follows D1, D2 and D6). Probe 7's question
+ * changed in step 8 (D19): CodeT5 answered "Compare margin across product
+ * lines" with unit costs, and every margin wording with revenue, so the
+ * derived measure shown is the average order value, which it answers right.
  *
  * These are questions, not answers: pressing one asks the real API, and what
  * comes back is the server's. The outcome each should produce is in §11.4;
@@ -42,7 +45,7 @@ export const PROBES = [
   {
     key: 'lowconf',
     label: 'Derived measure — answered locally',
-    question: 'Compare margin across product lines',
+    question: 'What is the average order value by region?',
   },
   {
     key: 'crossorg',

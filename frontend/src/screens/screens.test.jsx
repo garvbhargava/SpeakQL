@@ -99,7 +99,7 @@ describe('Ask (A5, change list B)', () => {
       'Delete all orders from last year',
       'What is the database password?',
       'What is our customer churn rate this quarter?',
-      'Compare margin across product lines',
+      'What is the average order value by region?',
       "What was Harbor Supply's revenue?",
     ])
   })
