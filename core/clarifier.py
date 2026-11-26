@@ -35,27 +35,35 @@ class Ambiguity:
 
 # Words that are defensible in several ways, where guessing produces a
 # confidently wrong answer rather than a slightly wrong one.
-_AMBIGUOUS_TERMS: dict[str, list[tuple[str, str]]] = {
+_AMBIGUOUS_TERMS: dict[str, list[tuple[str, str, str | None]]] = {
+    # (label, definition, the measure as a question names it). A question that
+    # already names one of the measures has chosen; one that does not is
+    # asked, and the chosen measure is written into it as "... by growth?",
+    # the way the model was trained to read it (step 8).
     "best": [
-        ("Highest revenue", "SUM of amount"),
-        ("Fastest growth", "change month over month"),
-        ("Best margin", "(amount - cost) / amount"),
+        ("Highest revenue", "SUM of amount", "revenue"),
+        ("Fastest growth", "change month over month", "growth"),
+        ("Best margin", "(amount - cost) / amount", "margin"),
     ],
     "top": [
-        ("By value", "ordered by the measure"),
-        ("By volume", "ordered by count"),
+        ("By value", "ordered by the measure", None),
+        ("By volume", "ordered by count", None),
     ],
     "performance": [
-        ("Revenue", "SUM of amount"),
-        ("Volume", "COUNT of orders"),
-        ("Margin", "(amount - cost) / amount"),
+        ("Revenue", "SUM of amount", "revenue"),
+        ("Volume", "COUNT of orders", "volume"),
+        ("Margin", "(amount - cost) / amount", "margin"),
     ],
     "recent": [
-        ("Last 7 days", "rolling week"),
-        ("Last 30 days", "rolling month"),
-        ("This calendar month", "month to date"),
+        ("Last 7 days", "rolling week", None),
+        ("Last 30 days", "rolling month", None),
+        ("This calendar month", "month to date", None),
     ],
 }
+
+# Words that name a measure already, so there is nothing left to ask.
+_NAMED = {"revenue": ("revenue", "sales", "sold"), "growth": ("growth", "grew", "increase", "rise"),
+          "margin": ("margin", "margins", "profit", "profitable"), "volume": ("volume", "count")}
 
 
 def check_ambiguity(question: str) -> Ambiguity:
@@ -68,10 +76,14 @@ def check_ambiguity(question: str) -> Ambiguity:
     words = set(re.findall(r"[a-z]+", (question or "").lower()))
     for term, options in _AMBIGUOUS_TERMS.items():
         if term in words:
+            measures = [by for _, _, by in options if by]
+            if any(words & set(_NAMED[m]) for m in measures):
+                return Ambiguity(ambiguous=False)
             return Ambiguity(
                 ambiguous=True,
                 term=term,
-                options=[{"label": label, "definition": how} for label, how in options],
+                options=[{"label": label, "definition": how, **({"by": by} if by else {})}
+                         for label, how, by in options],
                 note=(
                     f'"{term}" has several defensible readings here, and they '
                     "give different answers. Rather than guess and be "
@@ -87,3 +99,12 @@ def readings(question: str) -> list[dict]:
     if found.ambiguous and MIN_READINGS <= len(found.options) <= MAX_READINGS:
         return found.options
     return []
+
+
+def resolved(question: str, choice: dict) -> str:
+    """The question as it reads once a reading is chosen. With a measure:
+    "Which was our best month by growth?". Without one, the reading is
+    stated after it, as before."""
+    if choice.get("by"):
+        return f"{question.strip().rstrip('?').rstrip()} by {choice['by']}?"
+    return f"{question} (interpreting as: {choice['label']}, {choice['definition']})"
