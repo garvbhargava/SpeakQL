@@ -100,6 +100,11 @@ def _tables(conn, schema: str) -> list[str]:
     ), {"schema": schema}).scalars().all()
 
 
+# The oid of the table named :t, as _tables() spells it, read from the catalog.
+_OID = ("(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE quote_ident(n.nspname) || '.' || quote_ident(c.relname) = :t)")
+
+
 def _refused(conn, statement: str) -> str:
     """Run one statement inside a transaction that is always rolled back, and
     return the server's refusal. Fails the test if the server accepted it."""
@@ -286,15 +291,18 @@ def test_3_edits_role_writes_overlays_and_nothing_on_public(hosted):
                 assert not conn.execute(text(
                     "SELECT has_schema_privilege(current_user, 'public', 'CREATE')"
                 )).scalar_one(), f"{database}: speakql_edits_rw can create in public"
+                # By oid, not by name: a role with no USAGE on public cannot
+                # even resolve 'public.x', which is the point, but would make
+                # a name-based check fail with "permission denied for schema".
                 for table in _tables(conn, "public"):
                     for privilege in ("SELECT", "REFERENCES", "TRIGGER") + WRITES:
                         assert not conn.execute(text(
-                            "SELECT has_table_privilege(current_user, :t, :p)"
+                            f"SELECT has_table_privilege(current_user, {_OID}, :p)"
                         ), {"t": table, "p": privilege}).scalar_one(), (
                             f"{database}: speakql_edits_rw holds {privilege} on {table}")
                     for privilege in ("SELECT", "INSERT", "UPDATE"):
                         assert not conn.execute(text(
-                            "SELECT has_any_column_privilege(current_user, :t, :p)"
+                            f"SELECT has_any_column_privilege(current_user, {_OID}, :p)"
                         ), {"t": table, "p": privilege}).scalar_one(), (
                             f"{database}: speakql_edits_rw holds {privilege} on a column of {table}")
                 for table in _tables(conn, "member_edits"):
