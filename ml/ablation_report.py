@@ -49,9 +49,12 @@ def report(records: list[dict], high: float) -> dict:
     if scored:
         # §12.2: the share of all needed tables in the top 10, and strictly,
         # the share of questions with every needed table there.
+        # Model A names tables with their schema (public.orders), the gold
+        # statement without it; compare the bare names.
+        top = [{t.split(".")[-1] for t in r["top10"]} for r in scored]
         needed = sum(len(r["gold_tables"]) for r in scored)
-        found = sum(len(set(r["gold_tables"]) & set(r["top10"])) for r in scored)
-        whole = sum(set(r["gold_tables"]) <= set(r["top10"]) for r in scored)
+        found = sum(len(set(r["gold_tables"]) & t) for r, t in zip(scored, top))
+        whole = sum(set(r["gold_tables"]) <= t for r, t in zip(scored, top))
         out["recall@10"] = round(100 * found / needed, 1)
         out["strict_recall@10"] = round(100 * whole / len(scored), 1)
     out["full_over_window"] = sum(r.get("full_over_window", False) for r in records)
