@@ -126,12 +126,14 @@ export default function SignUp({ invitation = false }) {
               'Your email domain decides which company you join.'
             )}
           </Hint>
-          <div className="flex gap-8 mt-14 items-center flex-wrap">
-            <Primary type="submit" disabled={!EMAIL.test(address) || busy}>
+          <div className="mt-16">
+            <Primary wide type="submit" disabled={!EMAIL.test(address) || busy}>
               {busy ? 'Sending…' : 'Continue'}
             </Primary>
-            <SignInLink />
           </div>
+          <p className="text-center mt-18 mb-0">
+            <SignInLink />
+          </p>
         </form>
       )}
 
@@ -246,7 +248,7 @@ function SignInLink() {
   return (
     <span className="text-note text-ink3">
       Already have an account?{' '}
-      <Link to="/sign-in" className="text-ink">
+      <Link to="/sign-in" className="text-ink underline underline-offset-2 hover:text-ink2">
         Sign in
       </Link>
     </span>
