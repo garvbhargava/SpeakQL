@@ -116,7 +116,7 @@ export default function People() {
                             aria-label={`${person.email} on ${c.name}`}
                             value={access.grid[i]?.[j] ?? ''}
                             onChange={(e) => setRole(person.id, c.id, e.target.value)}
-                            className="border border-rule2 rounded-r px-6 py-4 bg-panel text-ink"
+                            className="field select-field text-small"
                           >
                             {ROLES.map(([value, text]) => (
                               <option key={value} value={value}>{text}</option>
@@ -176,7 +176,7 @@ function Invite({ connections, onSent }) {
               aria-label={`Invite to ${c.name}`}
               value={roles[c.id] ?? ''}
               onChange={(e) => setRoles({ ...roles, [c.id]: e.target.value })}
-              className="border border-rule2 rounded-r px-10 py-7 text-small bg-panel text-ink"
+              className="field select-field text-small"
             >
               {ROLES.map(([value, text]) => (
                 <option key={value} value={value}>{text}</option>

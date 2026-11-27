@@ -144,14 +144,14 @@ function Cell({ value, pending, fillable, isOwner, edit, onCorrected }) {
         aria-label={`Value for ${edit.pk_column} ${edit.pk_value}`}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        className="border border-rule2 rounded-r px-8 py-4 bg-panel text-ink"
+        className="field text-note min-h-34 py-5"
       />
       <input
         aria-label={`Note for ${edit.pk_column} ${edit.pk_value}`}
         placeholder="Why (required)"
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        className="border border-rule2 rounded-r px-8 py-4 bg-panel text-ink"
+        className="field text-note min-h-34 py-5"
       />
       <Button kind="primary" onClick={save} disabled={busy || !draft.trim() || !note.trim()}>
         {isOwner ? 'Save to the table' : 'Propose this value'}

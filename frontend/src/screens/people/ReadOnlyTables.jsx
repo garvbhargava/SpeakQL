@@ -47,7 +47,7 @@ export default function ReadOnlyTables() {
           aria-label="Database for read-only marks"
           value={chosen ?? ''}
           onChange={(e) => setChosen(Number(e.target.value))}
-          className="border border-rule2 rounded-r px-10 py-6 bg-panel text-ink"
+          className="field select-field text-small"
         >
           {hosted.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
