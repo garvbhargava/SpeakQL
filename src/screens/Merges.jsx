@@ -120,7 +120,7 @@ function Item({ item, isOwner, onDecide }) {
             placeholder="Why (told to the member)"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="border border-rule2 rounded-r px-8 py-5 text-note bg-panel text-ink"
+            className="field text-note min-h-34 py-5"
           />
           <Button onClick={() => onDecide(item, 'reject', { reason: reason || null })}>Reject</Button>
         </div>

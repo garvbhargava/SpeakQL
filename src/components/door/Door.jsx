@@ -92,7 +92,7 @@ export function EmailField({ value, onChange }) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="you@company.com"
-        className="w-full border border-rule2 rounded-r px-13 py-11 text-base bg-panel text-ink outline-none transition focus:border-focus-edge focus:shadow-ring"
+        className="field w-full text-base py-10"
       />
     </>
   )

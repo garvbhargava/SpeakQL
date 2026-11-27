@@ -29,6 +29,7 @@ export default function Upload() {
   const [done, setDone] = useState(null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false) // a file is being dragged over the drop area
 
   async function choose(event) {
     const chosen = event.target.files?.[0] ?? null
@@ -99,9 +100,47 @@ export default function Upload() {
   const fellBack = done?.type_report.filter((t) => t.fell_back_to_text) ?? []
   return (
     <Card>
-      <label className="flex flex-col gap-4 text-note text-ink2 mb-13">
-        <span>File (CSV, TSV or TXT; up to 25 MB and 500,000 rows)</span>
-        <input type="file" accept=".csv,.tsv,.txt" onChange={choose} aria-label="File" />
+      <label
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={() => setOver(false)}
+        className={`relative flex items-center gap-16 px-20 py-18 mb-14 rounded-card border-mark border-dashed cursor-pointer transition-all duration-200 ${
+          over ? 'border-working bg-tint-working shadow-focus' : 'border-rule2 bg-sunk hover:border-ink3 hover:bg-panel'
+        }`}
+      >
+        <span
+          className={`w-44 h-44 flex-none rounded-r grid place-items-center border transition-colors ${
+            file ? 'bg-tint-verified border-tint-verified text-verified' : 'bg-panel border-rule text-ink2'
+          }`}
+          aria-hidden="true"
+        >
+          {file ? <FileIcon /> : <UploadIcon />}
+        </span>
+        <span className="min-w-0 flex-auto">
+          {file ? (
+            <>
+              <span className="block text-small font-semibold text-ink truncate">{file.name}</span>
+              <span className="block text-note text-ink3">{size(file.size)} · choose another file to replace it</span>
+            </>
+          ) : (
+            <>
+              <span className="block text-small text-ink">
+                <b className="font-semibold">Drop a file here</b>, or <span className="text-working underline underline-offset-2">browse</span>
+              </span>
+              <span className="block text-note text-ink3">CSV, TSV or TXT · up to 25 MB and 500,000 rows</span>
+            </>
+          )}
+        </span>
+        <input
+          type="file"
+          accept=".csv,.tsv,.txt"
+          onChange={choose}
+          aria-label="File"
+          className="absolute inset-0 opacity-0 cursor-pointer"
+        />
       </label>
 
       {read && (
@@ -133,7 +172,7 @@ export default function Upload() {
                 <select
                   value={existing}
                   onChange={(e) => setExisting(e.target.value)}
-                  className="border border-rule2 rounded-r px-10 py-7 text-small bg-panel text-ink"
+                  className="field select-field text-small"
                 >
                   <option value="">Choose…</option>
                   {hosted.map((c) => (
@@ -175,5 +214,29 @@ export default function Upload() {
         </Strip>
       )}
     </Card>
+  )
+}
+
+function size(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function UploadIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 13V3.5M6 7.5l4-4 4 4" />
+      <path d="M3.5 12.5v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-2.5" />
+    </svg>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M11.5 2.5H6A1.5 1.5 0 0 0 4.5 4v12A1.5 1.5 0 0 0 6 17.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5z" />
+      <path d="M11.5 2.5v4h4M7.5 11l1.8 1.8 3.4-3.6" />
+    </svg>
   )
 }
