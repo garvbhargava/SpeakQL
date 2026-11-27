@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import api from '../../api'
-import SealBand, { READOUT_NOTE } from '../SealBand.jsx'
+import { READOUT_NOTE } from '../SealBand.jsx'
 import Chip from '../Chip.jsx'
 import Strip from '../Strip.jsx'
 import Chart from './Chart.jsx'
@@ -9,7 +9,8 @@ import { columnsOf, explanationOf, formatCell, isIncompleteColumn, outcomeOf } f
 
 /**
  * The answer card: the six outcomes of §4.4, each from the one terminal
- * event the server sent (§10.6), each with its seal band.
+ * event the server sent (§10.6). The seal (outcome, model, confidence, time,
+ * rows) is shown under the pipeline in the rail (Garv, 27 Nov 2026): sealOf.
  *
  *   answer          the number, the rows, the chart (Workbench), the explanation
  *   low confidence  the same, with the amber strip, exactly when seal.escalated (A4)
@@ -46,6 +47,29 @@ export default function AnswerCard({ terminal, done, persona, onChoose, choosing
   )
 }
 
+/** The seal of a finished turn, for the pipeline rail (§3.5, A2–A4). */
+export function sealOf(terminal, done, persona) {
+  const outcome = outcomeOf(terminal)
+  const latencyMs = done?.latency_ms ?? null
+  if (terminal.type === 'answer') {
+    const { seal } = terminal.payload
+    const workbench = persona === 'workbench'
+    return {
+      tone: outcome === 'lowconf' ? 'caution' : outcome === 'incomplete' ? 'incomplete' : 'answer',
+      route: seal.route,
+      confidence: seal.confidence,
+      showConfidence: workbench,
+      latencyMs,
+      rowCount: seal.row_count,
+      truncated: seal.truncated,
+      usedPending: seal.used_pending,
+      note: workbench ? undefined : READOUT_NOTE,
+    }
+  }
+  const tone = { blocked: 'blocked', clarification: 'clarify', refusal: 'refusal' }[terminal.type] ?? 'answer'
+  return { tone, latencyMs }
+}
+
 // --------------------------------------------------------------- answer --
 
 function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected }) {
@@ -56,17 +80,6 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
 
   return (
     <>
-      <SealBand
-        tone={tone}
-        route={seal.route}
-        confidence={seal.confidence}
-        showConfidence={workbench}
-        latencyMs={latencyMs}
-        rowCount={seal.row_count}
-        truncated={seal.truncated}
-        usedPending={seal.used_pending}
-        note={workbench ? undefined : READOUT_NOTE}
-      />
       <div className="px-18 pt-16 pb-18">
         <div className="flex items-baseline gap-11 flex-wrap mb-14">
           <span
@@ -259,7 +272,6 @@ function Blocked({ blocked, latencyMs }) {
   const { rule, layer, statement_kind: kind } = blocked
   return (
     <>
-      <SealBand tone="blocked" latencyMs={latencyMs} />
       <div className="px-18 pt-16 pb-18">
         <p className="text-body leading-prose mt-0 mb-13 max-w-measure">
           {layer === 1 ? (
@@ -322,7 +334,6 @@ function Blocked({ blocked, latencyMs }) {
 function Clarification({ clarification, latencyMs, onChoose, choosing }) {
   return (
     <>
-      <SealBand tone="clarify" latencyMs={latencyMs} />
       <div className="px-18 pt-16 pb-18">
         <p className="text-body leading-prose mt-0 mb-14 max-w-measure">
           More than one reading of this question is defensible, and they give different answers.
@@ -356,7 +367,6 @@ function Clarification({ clarification, latencyMs, onChoose, choosing }) {
 function Refusal({ refusal, latencyMs, messageId }) {
   return (
     <>
-      <SealBand tone="refusal" latencyMs={latencyMs} />
       <div className="px-18 pt-16 pb-18">
         <p className="text-body leading-prose mt-0 mb-13 max-w-measure" data-testid="reason">
           {refusal.reason}

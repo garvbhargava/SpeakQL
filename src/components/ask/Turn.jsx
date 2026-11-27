@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import useAnswerStream from '../../hooks/useAnswerStream.js'
 import { KINDS } from '../../api/errors.js'
 import { clockAfter } from '../../screens/ask/answer.js'
-import Ladder from './Ladder.jsx'
 import AnswerCard from './AnswerCard.jsx'
 import Strip from '../Strip.jsx'
 import { Correction } from './Gaps.jsx'
@@ -58,11 +57,10 @@ export default function Turn({ request, persona, onDone, onState }) {
         </Strip>
       )}
 
-      <Ladder state={state} />
+      {!answered && status === 'streaming' && <Working />}
 
       {answered && (
-        // Flush under the ladder card, as in the mockup: one block, two parts.
-        <div className="-mt-1">
+        <div>
           <AnswerCard
             terminal={terminal}
             done={done}
@@ -110,6 +108,18 @@ function Failure({ error, onRetry }) {
           </div>
         )}
       </Strip>
+    </div>
+  )
+}
+
+/** While the steps run (they are shown in the rail), a quiet placeholder. */
+function Working() {
+  return (
+    <div className="relative overflow-hidden border border-rule rounded-card bg-panel px-18 py-16" aria-hidden="true">
+      <span className="absolute inset-0 bg-linear-to-r from-transparent via-sweep to-transparent motion-safe:animate-sweep" />
+      <div className="h-24 w-140 rounded-r bg-sunk mb-12" />
+      <div className="h-10 w-4/5 rounded-r bg-sunk mb-8" />
+      <div className="h-10 w-3/5 rounded-r bg-sunk" />
     </div>
   )
 }
