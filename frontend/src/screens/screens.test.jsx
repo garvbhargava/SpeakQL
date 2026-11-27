@@ -224,7 +224,7 @@ describe('Ask (A5, change list B)', () => {
     signedIn(createMockFetch({ overrides: { 'POST /api/ask': () => new Promise(() => {}) } }))
     await screen.findAllByTestId('probe')
     await userEvent.type(screen.getByLabelText('Your question'), 'How many customers?{Enter}')
-    await screen.findByTestId('ladder')
+    await screen.findByText('How many customers?')
     expect(screen.queryByTestId('answer-card')).toBeNull()
     expect(screen.queryByTestId('headline')).toBeNull()
   })
