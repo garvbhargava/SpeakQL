@@ -55,9 +55,7 @@ export default function People() {
 
   return (
     <Shell title="People and access">
-      <Title sub="A row per person, a column per database, and the role each holds there. Somebody can be an analyst on one database and a viewer on another.">
-        People and access
-      </Title>
+      <Title>People and access</Title>
 
       {organisation && organisation.domain == null && (
         <Strip tone="blocked" className="mb-18">
@@ -81,6 +79,10 @@ export default function People() {
           ))}
         </Card>
       )}
+
+      <div className="mb-16">
+        <Invite connections={connections} onSent={(text) => act(async () => text)} />
+      </div>
 
       {access && (
         <div className="border border-rule rounded-r bg-panel overflow-x-auto mb-16">
@@ -131,19 +133,12 @@ export default function People() {
         </div>
       )}
 
-      <Invite connections={connections} onSent={(text) => act(async () => text)} />
 
       {note && <Strip tone={note.tone} className="mt-12" role="status">{note.text}</Strip>}
 
       <Section>Read-only tables</Section>
       <ReadOnlyTables />
 
-      <Strip className="mt-18">
-        <span>
-          <b>The rule this grid cannot show:</b> a viewer never sees generated SQL, and nobody else does
-          either: the server never sends it.
-        </span>
-      </Strip>
     </Shell>
   )
 }
