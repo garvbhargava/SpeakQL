@@ -63,70 +63,86 @@ export default function Ladder({ state, rail = false }) {
     )
   }
 
-  // The rail: a track down the marks fills to the furthest step reached; the
-  // running row is swept by a soft light, a tick pops in, a stop shakes once.
-  // The furthest step reached without a gap: a blocked question stops the
-  // track where it was stopped, even though step 12 still records it.
-  let reached = -1
-  while (reached < 11 && steps[reached + 1] !== 'pending') reached += 1
-  const fill = reached <= 0 ? 0 : (reached / 11) * TRACK
-  const failed = steps.includes('failed')
+  // The rail: no box, a line of stations. A segment fills as the step above
+  // it finishes; the running station ripples; a tick pops in; a stop shakes.
+  const doneCount = steps.filter((st) => st === 'done').length
+  const tone = !summary ? null : terminal.type === 'answer' ? 'verified' : terminal.type === 'blocked' ? 'blocked' : 'caution'
   return (
-    <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="rail-ladder">
-      <div className="flex justify-between px-12 py-7 bg-sunk border-b border-rule font-mono text-eyebrow tracking-caps uppercase text-ink3">
+    <div data-testid="rail-ladder">
+      <div className="flex items-baseline justify-between font-mono text-eyebrow tracking-caps uppercase text-ink3">
         <span>Pipeline</span>
-        <span>{reached < 0 ? '12 steps' : `${steps.filter((st) => st === 'done').length} / 12`}</span>
+        <span className="tabular-nums">{status === 'idle' ? '12 steps' : `${doneCount} / 12`}</span>
       </div>
-      <ol className="relative py-6 m-0 list-none pl-0">
-        <span className="absolute left-43 top-18 w-2 h-264 rounded-pill bg-rule" aria-hidden="true" />
-        <span
-          className={`absolute left-43 top-18 w-2 rounded-pill transition-all duration-500 ease-out ${failed ? 'bg-blocked' : status === 'done' ? 'bg-verified' : 'bg-working'}`}
-          style={{ height: fill }}
-          aria-hidden="true"
+      <div className="h-3 rounded-pill bg-rule overflow-hidden mt-8 mb-20" aria-hidden="true">
+        <div
+          className={`h-full rounded-pill transition-all duration-700 ease-out ${BAR[tone ?? 'working']}`}
+          style={{ width: `${(doneCount / 12) * 100}%` }}
         />
-        {STAGE_NAMES.map((name, i) => (
-          <li
-            key={name}
-            className={`relative flex items-center gap-10 h-24 px-12 text-note overflow-hidden transition-colors duration-300 ${ROW[steps[i]]} ${
-              steps[i] === 'working' ? 'bg-tint-working' : ''
-            } ${steps[i] === 'failed' ? 'motion-safe:animate-shake' : ''}`}
-            data-step={i + 1}
-            data-state={steps[i]}
-          >
-            {steps[i] === 'working' && (
-              <span
-                className="absolute inset-0 bg-linear-to-r from-transparent via-sweep to-transparent motion-safe:animate-sweep"
-                aria-hidden="true"
-              />
-            )}
-            <span className="relative font-mono text-meta text-rule2 w-15 flex-none">{i + 1}</span>
-            <span
-              key={steps[i]}
-              className={`relative w-14 h-14 flex-none grid place-items-center rounded-pill bg-panel font-mono text-meta ${MARK[steps[i]]} ${
-                steps[i] === 'done' || steps[i] === 'failed' ? 'motion-safe:animate-pop' : ''
-              }`}
-              aria-hidden="true"
-            >
-              {GLYPH[steps[i]]}
-            </span>
-            <span className="relative flex-auto min-w-0 truncate">{name}</span>
-            <span className="sr-only">{steps[i]}</span>
-          </li>
-        ))}
+      </div>
+      <ol className="m-0 p-0 list-none">
+        {STAGE_NAMES.map((name, i) => {
+          const st = steps[i]
+          const next = steps[i + 1]
+          const filled = st === 'done' && next !== undefined && next !== 'pending'
+          return (
+            <li key={name} className="flex gap-12" data-step={i + 1} data-state={st}>
+              <div className="flex flex-col items-center w-18 flex-none">
+                <span className="relative w-18 h-18 flex-none grid place-items-center">
+                  {st === 'working' && (
+                    <span className="absolute inset-0 rounded-pill bg-working motion-safe:animate-ripple" aria-hidden="true" />
+                  )}
+                  <span
+                    key={st}
+                    className={`relative w-18 h-18 rounded-pill grid place-items-center text-meta font-semibold transition-colors duration-300 ${NODE[st]} ${
+                      st === 'done' || st === 'failed' ? 'motion-safe:animate-pop' : ''
+                    } ${st === 'failed' ? 'motion-safe:animate-shake' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {st === 'done' ? '✓' : st === 'failed' ? '✕' : ''}
+                  </span>
+                </span>
+                {i < 11 && (
+                  <span className="relative w-2 flex-1 min-h-12 my-3 rounded-pill bg-rule overflow-hidden" aria-hidden="true">
+                    <span
+                      className={`absolute inset-x-0 top-0 rounded-pill transition-all duration-500 ease-out ${
+                        next === 'failed' ? 'bg-blocked' : 'bg-verified'
+                      }`}
+                      style={{ height: filled ? '100%' : '0%' }}
+                    />
+                  </span>
+                )}
+              </div>
+              <div className={`pb-10 min-w-0 transition-colors duration-300 ${ROW[st]}`}>
+                <div className="text-note leading-18 truncate">{name}</div>
+                {st === 'working' && (
+                  <div className="font-mono text-meta text-working motion-safe:animate-fade">running…</div>
+                )}
+                <span className="sr-only">{st}</span>
+              </div>
+            </li>
+          )
+        })}
       </ol>
       {summary && (
-        <div className="flex items-start gap-8 px-12 py-9 border-t border-rule font-mono text-chip text-ink2 animate-fade">
-          <span className="text-verified" aria-hidden="true">
-            ✓
+        <div className={`flex items-start gap-8 mt-10 pt-12 border-t border-rule text-note motion-safe:animate-rise ${TEXT[tone]}`}>
+          <span className="font-semibold" aria-hidden="true">
+            {tone === 'verified' ? '✓' : tone === 'blocked' ? '✕' : '!'}
           </span>
-          <span>{summary.text}</span>
+          <span className="text-ink2">{summary.text}</span>
         </div>
       )}
     </div>
   )
 }
 
-const TRACK = 264 // eleven rows of 24 px between the first mark and the last
+const NODE = {
+  pending: 'bg-panel border-mark border-rule2',
+  working: 'bg-working text-on-solid',
+  done: 'bg-verified text-on-solid',
+  failed: 'bg-blocked text-on-solid',
+}
+const BAR = { working: 'bg-working', verified: 'bg-verified', blocked: 'bg-blocked', caution: 'bg-caution' }
+const TEXT = { verified: 'text-verified', blocked: 'text-blocked', caution: 'text-caution' }
 
 /** The step to name in the feed's one line: the one working, else the last failed, else the last done. */
 function current(steps) {
