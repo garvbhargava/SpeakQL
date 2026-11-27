@@ -4,8 +4,9 @@ Two rules, and the second is the structural one that actually protects the
 system.
 
 **The checkable part of an explanation comes from the registry, not the
-model.** The explanation names the columns a number came from, and those names
-are looked up in `schema_registry` and inserted by this module. So the part a
+model.** The columns a number came from are looked up in `schema_registry` and
+attached by this module (`source_columns`, kept with the answer and in
+query_log; since 27 Nov 2026 no longer written into the sentence itself). So the part a
 reader would use to verify the answer cannot be forged by a warehouse cell,
 whatever the model was persuaded to write.
 
@@ -213,8 +214,9 @@ def _nothing_matched(rows: list[tuple], source_columns: tuple[str, ...]) -> Expl
     exists somewhere else."""
     text = ("Nothing in this database matched the question." if not rows else
             "Nothing in this database gave a value for the question.")
-    if source_columns:
-        text += " Looked in " + ", ".join(source_columns) + "."
+    # The tables looked in are kept on the Explanation (and in query_log), but
+    # not written into the sentence: schema names are not for the reader
+    # (Garv, 27 Nov 2026).
     return Explanation(text=text, source_columns=source_columns, generated=False)
 
 
@@ -294,7 +296,6 @@ def _deterministic(question: str, columns: list[str], rows: list[tuple],
             f"The first is {_pairs(columns, rows[0])}."
         )
 
-    if source_columns:
-        text += " Computed from " + ", ".join(source_columns) + "."
-
+    # The source columns stay on the Explanation, not in the sentence (Garv,
+    # 27 Nov 2026): schema names such as public.orders are not for the reader.
     return Explanation(text=text, source_columns=source_columns, generated=False)

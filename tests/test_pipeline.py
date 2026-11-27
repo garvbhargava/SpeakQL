@@ -241,7 +241,9 @@ def test_an_empty_result_gets_a_fixed_sentence_and_no_model_call(columns, rows, 
                           source_columns=("public.orders.amount",), client=gemma)
     assert gemma.calls == 0
     assert explanation.generated is False
-    assert explanation.text == sentence + " Looked in public.orders.amount."
+    assert explanation.text == sentence
+    assert explanation.source_columns == ("public.orders.amount",)
+    assert "public." not in explanation.text, "schema names are not shown to the reader"
     assert "Harbor" not in explanation.text, "it never confirms what was asked about exists"
 
 
