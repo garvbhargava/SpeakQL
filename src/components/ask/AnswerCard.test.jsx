@@ -134,7 +134,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
   it('incomplete: the number marked short, and how many rows were excluded (test 45)', () => {
     const { text } = card('gaps')
     expect(screen.getByTestId('headline').textContent).toBe('1,083')
-    expect(text()).toContain('short — 3 rows have no value')
+    expect(text()).not.toContain('short —') // no side note by the number (Garv, 27 Nov 2026)
     expect(screen.getByTestId('incomplete').textContent).toContain('units')
     expect(screen.getByTestId('seal').dataset.tone).toBe('incomplete')
   })
