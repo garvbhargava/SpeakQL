@@ -164,9 +164,7 @@ function AccountMenu({ person, organisation, onSignOut }) {
             <Initials text={person.email} large />
             <div className="min-w-0">
               <div className="text-small font-semibold truncate">{person.email}</div>
-              <div className="mt-3">
-                <Chip tone={person.product_role === 'owner' ? 'verified' : 'neutral'}>{person.product_role}</Chip>
-              </div>
+              <div className="mt-2 text-note font-semibold text-ink capitalize">{person.product_role}</div>
             </div>
           </div>
           {organisation && (
