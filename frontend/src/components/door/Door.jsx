@@ -19,25 +19,9 @@ export function Door({ children }) {
         <div className="flex-1 flex items-center py-40">
           <div className="w-full max-w-door mx-auto motion-safe:animate-rise">{children}</div>
         </div>
-        <Promises />
       </section>
       <Orbit />
     </main>
-  )
-}
-
-/** Three promises every answer keeps, at the foot of the form. */
-function Promises() {
-  const items = ['Read-only by design', 'Checked SQL, never shown', 'Each company sees only its own']
-  return (
-    <ul className="list-none m-0 p-0 flex flex-wrap gap-x-18 gap-y-6 text-note text-ink3">
-      {items.map((t) => (
-        <li key={t} className="flex items-center gap-6">
-          <span className="w-5 h-5 rounded-pill bg-verified" aria-hidden="true" />
-          {t}
-        </li>
-      ))}
-    </ul>
   )
 }
 

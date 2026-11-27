@@ -90,7 +90,7 @@ describe('Sign-up (§3.4, §10.1; demo steps 1 and 7)', () => {
     expect(said(fetchImpl, '/api/auth/me').length).toBeGreaterThan(1)
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    await screen.findByText('Ask your data anything.')
+    await screen.findByRole('link', { name: 'Create an account' })
   })
 
   it('a personal address: a workspace of its own, said before the code', async () => {
@@ -125,7 +125,7 @@ describe('Sign-up (§3.4, §10.1; demo steps 1 and 7)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('this address already has an account; sign in instead')
     await userEvent.click(within(alert).getByRole('link', { name: 'Sign in' }))
-    await screen.findByText('Ask your data anything.')
+    await screen.findByRole('link', { name: 'Create an account' })
   })
 
   it('sign-in and sign-up point at each other', async () => {
@@ -133,6 +133,6 @@ describe('Sign-up (§3.4, §10.1; demo steps 1 and 7)', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Create an account' }))
     await screen.findByText('Create your account.')
     await userEvent.click(screen.getAllByRole('link', { name: 'Sign in' })[0])
-    await waitFor(() => expect(screen.getByText('Ask your data anything.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Create an account' })).toBeTruthy())
   })
 })
