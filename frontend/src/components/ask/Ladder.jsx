@@ -27,47 +27,85 @@ const MARK = {
   failed: 'text-blocked',
 }
 
-export default function Ladder({ state }) {
+export default function Ladder({ state, rail = false }) {
   const { status, steps, terminal, done } = state
   const summary = status === 'done' && terminal && done ? summarise(state) : null
 
-  return (
-    <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="ladder">
-      {summary ? (
+  // In the feed: one line. While the steps run it names the current one; once
+  // the turn ends it folds to the summary with the server's time (A3, test 54).
+  // The full twelve rows live in the rail beside the feed (Garv, 27 Nov 2026).
+  if (!rail) {
+    const at = current(steps)
+    return (
+      <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="ladder">
         <div className="flex items-center gap-9 px-12 py-9 font-mono text-chip text-ink2 animate-fade">
-          {/* The pipeline did its job whatever the outcome: the mockup's tick. */}
+          {summary ? (
+            <>
+              <span className="text-verified" aria-hidden="true">
+                ✓
+              </span>
+              <span data-testid="ladder-summary">{summary.text}</span>
+            </>
+          ) : at ? (
+            <>
+              <span className={MARK[at.state]} aria-hidden="true">
+                {GLYPH[at.state]}
+              </span>
+              <span className={ROW[at.state]}>
+                {at.state === 'failed' ? 'stopped at' : 'step'} {at.index + 1} of 12 · {STAGE_NAMES[at.index]}
+              </span>
+            </>
+          ) : (
+            <span className="text-ink3">starting…</span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="rail-ladder">
+      <div className="flex justify-between px-12 py-7 bg-sunk border-b border-rule font-mono text-eyebrow tracking-caps uppercase text-ink3">
+        <span>Pipeline</span>
+        <span>12 steps</span>
+      </div>
+      <ol className="py-5 m-0 list-none pl-0">
+        {STAGE_NAMES.map((name, i) => (
+          <li
+            key={name}
+            className={`flex items-center gap-10 h-24 px-12 text-note transition-colors ${ROW[steps[i]]}`}
+            data-step={i + 1}
+            data-state={steps[i]}
+          >
+            <span className="font-mono text-meta text-rule2 w-15 flex-none">{i + 1}</span>
+            <span className={`w-11 flex-none grid place-items-center font-mono text-meta ${MARK[steps[i]]}`} aria-hidden="true">
+              {GLYPH[steps[i]]}
+            </span>
+            <span className="flex-auto min-w-0 truncate">{name}</span>
+            <span className="sr-only">{steps[i]}</span>
+          </li>
+        ))}
+      </ol>
+      {summary && (
+        <div className="flex items-start gap-8 px-12 py-9 border-t border-rule font-mono text-chip text-ink2 animate-fade">
           <span className="text-verified" aria-hidden="true">
             ✓
           </span>
-          <span data-testid="ladder-summary">{summary.text}</span>
+          <span>{summary.text}</span>
         </div>
-      ) : (
-        <>
-          <div className="flex justify-between px-12 py-7 bg-sunk border-b border-rule font-mono text-eyebrow tracking-caps uppercase text-ink3">
-            <span>Pipeline</span>
-            <span>Twelve steps · one event each</span>
-          </div>
-          <ol className="py-5 m-0 list-none pl-0">
-            {STAGE_NAMES.map((name, i) => (
-              <li
-                key={name}
-                className={`flex items-center gap-10 h-21 px-12 text-note transition-colors ${ROW[steps[i]]}`}
-                data-step={i + 1}
-                data-state={steps[i]}
-              >
-                <span className="font-mono text-meta text-rule2 w-15 flex-none">{i + 1}</span>
-                <span className={`w-11 flex-none grid place-items-center font-mono text-meta ${MARK[steps[i]]}`} aria-hidden="true">
-                  {GLYPH[steps[i]]}
-                </span>
-                <span className="flex-auto min-w-0 truncate">{name}</span>
-                <span className="sr-only">{steps[i]}</span>
-              </li>
-            ))}
-          </ol>
-        </>
       )}
     </div>
   )
+}
+
+/** The step to name in the feed's one line: the one working, else the last failed, else the last done. */
+function current(steps) {
+  let pick = null
+  steps.forEach((state, index) => {
+    if (state === 'working' || state === 'failed') pick = { state, index }
+    else if (state === 'done' && (!pick || pick.state === 'done')) pick = { state, index }
+  })
+  return pick
 }
 
 function summarise({ terminal, done, lastStep }) {

@@ -217,6 +217,7 @@
 @layer base {
   :root {
     --nav-w: 246px;
+    --rail-w: 290px; /* the Ask screen's pipeline rail */
     --bar-h: 52px;
     --shell-cols: var(--nav-w) minmax(0, 1fr); /* the navigator, then the stage */
     --tint: 7%; /* status wash against a surface */
