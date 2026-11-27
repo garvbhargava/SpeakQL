@@ -37,7 +37,7 @@ describe('Sign-in (§3.4, §10.1)', () => {
   it('requests a code, verifies it, keeps the session and opens the console', async () => {
     const fetchImpl = app('/ask')
     // No session: the guard sends the person to sign in.
-    await screen.findByText('Ask your warehouse a question in plain English.')
+    await screen.findByText('Ask your data anything.')
 
     await userEvent.type(screen.getByLabelText('Email'), 'garv@northwind.co')
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -60,6 +60,24 @@ describe('Sign-in (§3.4, §10.1)', () => {
     ])
     expect(fetchImpl.calls[1].body).toEqual({ email: 'garv@northwind.co', code: CODE })
     expect(screen.getByTestId('org-name').textContent).toBe('Northwind Group')
+  })
+
+  it("tells the code's rules only after Continue, and offers sign-up as a text link", async () => {
+    app('/sign-in')
+    await screen.findByText('Ask your data anything.')
+    expect(screen.queryByText(/It works once/)).toBeNull()
+    expect(screen.queryByText(/no password/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Create an account' }).getAttribute('href')).toBe('/sign-up')
+    await userEvent.type(screen.getByLabelText('Email'), 'garv@northwind.co')
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Check your email.')
+    expect(screen.getByText(/It works once, and only for a few minutes/)).toBeTruthy()
+  })
+
+  it('has one ground: no theme switch in the console', async () => {
+    signedIn(createMockFetch({ chunks: 11 }))
+    await screen.findByTestId('probes')
+    expect(screen.queryByRole('button', { name: /theme/ })).toBeNull()
   })
 
   it('says so when the code is wrong, and lets the person try again', async () => {
