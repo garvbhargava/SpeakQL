@@ -89,9 +89,9 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
 
         {seal.escalated && (
           <Strip tone="caution" className="mb-15" data-testid="low-confidence">
-            <b className="text-ink font-semibold">Low confidence.</b> The local model was not sure of
-            its query, so Gemma wrote this one instead. Check how the question was read before you
-            quote the number.
+            <b className="text-ink font-semibold">Low confidence.</b> The local model&apos;s query was
+            not used (it was not confident enough, or the database refused it), so Gemma wrote this
+            one instead. Check how the question was read before you quote the number.
           </Strip>
         )}
 

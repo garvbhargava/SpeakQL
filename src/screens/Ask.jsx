@@ -20,7 +20,7 @@ import { PROBES } from './ask/probes.js'
 let nextTurnId = 1
 
 export default function Ask() {
-  const { connection, persona, personaLocked, setPersona } = useSession()
+  const { connection, persona } = useSession()
   const [turns, setTurns] = useState([])
   const [threadId, setThreadId] = useState(null)
   const [draft, setDraft] = useState('')
@@ -51,36 +51,9 @@ export default function Ask() {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [turns.length])
 
-  const modeSwitch = (
-    <>
-      <span className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3">Mode</span>
-      <div
-        className="grid grid-flow-col auto-cols-fr border border-rule2 rounded-r overflow-hidden bg-panel w-184"
-        role="group"
-        aria-label="Reading mode"
-        title={personaLocked ? 'A viewer grant is always answered in Readout' : undefined}
-      >
-        {[
-          ['workbench', 'Workbench'],
-          ['readout', 'Readout'],
-        ].map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={persona === value}
-            disabled={personaLocked && value !== 'readout'}
-            onClick={() => setPersona(value)}
-            className={
-              'px-10 py-5 font-mono text-seal tracking-mode uppercase whitespace-nowrap transition-colors disabled:opacity-35 ' +
-              (persona === value ? 'bg-solid text-on-solid font-medium' : 'text-ink2')
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </>
-  )
+  // No reading-mode switch (Garv, 27 Nov 2026): an analyst's answers are always
+  // Workbench, with the chart; a viewer grant is still answered in Readout
+  // (SessionContext), as §3 requires.
 
   const composer = (
     <div className="relative z-3 flex-none border-t border-rule bg-panel px-22 pt-13 pb-15 shadow-lift-up">
@@ -143,7 +116,7 @@ export default function Ask() {
   )
 
   return (
-    <Shell title="Ask" context={connection?.name} right={modeSwitch} footer={composer}>
+    <Shell title="Ask" context={connection?.name} footer={composer}>
       {!connection && (
         <Strip className="mb-18">
           <b className="text-ink font-semibold">No database is granted to you yet.</b> Your owner grants

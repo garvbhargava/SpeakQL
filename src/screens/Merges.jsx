@@ -48,7 +48,7 @@ export default function Merges() {
   const open = items?.filter((i) => i.state === 'open' || i.state === 'stale') ?? []
   const decided = items?.filter((i) => i.state === 'merged' || i.state === 'rejected') ?? []
   return (
-    <Shell title={isOwner ? 'Merge requests' : 'Your corrections'} context="§7.4">
+    <Shell title={isOwner ? 'Merge requests' : 'Your corrections'}>
       <Title
         sub={
           isOwner
