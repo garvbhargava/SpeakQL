@@ -138,7 +138,7 @@ export async function readAnswer(response, { onStage, onTerminal } = {}, options
         throw streamBroken(`the ${event} event was not valid JSON`)
       }
       const problems = check(shape, payload, event)
-      if (problems.length) throw streamBroken(`the ${event} event did not match §10.6 (${problems[0]})`)
+      if (problems.length) throw streamBroken(`the ${event} event was not in the expected format (${problems[0]})`)
 
       if (event === 'stage') {
         if (terminal) throw streamBroken('a stage arrived after the outcome')

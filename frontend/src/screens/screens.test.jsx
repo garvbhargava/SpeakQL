@@ -149,26 +149,27 @@ describe('Ask (A5, change list B)', () => {
     expect(asks(fetchImpl)[1].body.thread_id).toBe(5)
   })
 
-  it('Readout hides the chart and the confidence without asking again (tests 63, 65)', async () => {
+  // The reading-mode switch was removed (Garv, 27 Nov 2026): an analyst always
+  // reads Workbench; a viewer grant is still answered in Readout (§3, test 69).
+  it('there is no reading-mode switch: an analyst reads Workbench, with the chart', async () => {
     const fetchImpl = signedIn()
     const probes = await screen.findAllByTestId('probe')
     await userEvent.click(probes[0])
     await screen.findByTestId('chart')
-
-    await userEvent.click(screen.getByRole('button', { name: 'Readout' }))
-    expect(screen.queryByTestId('chart')).toBeNull()
-    expect(screen.getByTestId('answer-card').textContent).not.toContain('confidence')
-    await userEvent.click(screen.getByRole('button', { name: 'Workbench' }))
-    expect(screen.getByTestId('chart')).toBeTruthy()
-    expect(asks(fetchImpl)).toHaveLength(1)
+    expect(screen.queryByRole('group', { name: 'Reading mode' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Readout' })).toBeNull()
+    expect(asks(fetchImpl)[0].body.persona).toBe('workbench')
   })
 
-  it('a viewer grant is always Readout, and cannot switch (test 69)', async () => {
+  it('a viewer grant is answered in Readout: no chart, no confidence (test 69)', async () => {
     const viewer = [{ ...CONNECTIONS[0], db_role: 'viewer' }]
-    signedIn(createMockFetch({ overrides: { 'GET /api/connections': () => jsonResponse(viewer) } }))
-    await screen.findAllByTestId('probe')
-    expect(screen.getByRole('button', { name: 'Readout' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Workbench' }).disabled).toBe(true)
+    const fetchImpl = signedIn(createMockFetch({ overrides: { 'GET /api/connections': () => jsonResponse(viewer) } }))
+    const probes = await screen.findAllByTestId('probe')
+    await userEvent.click(probes[0])
+    await screen.findByTestId('answer-card')
+    expect(asks(fetchImpl)[0].body.persona).toBe('readout')
+    expect(screen.queryByTestId('chart')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Reading mode' })).toBeNull()
   })
 
   it('a rate limit is a failure strip with the time asking resumes, not an answer', async () => {

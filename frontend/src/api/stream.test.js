@@ -79,7 +79,7 @@ describe('readAnswer (§10.6)', () => {
     ['an event after done', refusal + done + stage(1), /after done/],
     ['an unknown event', frame('progress', {}) + refusal + done, /unknown event "progress"/],
     ['bad JSON', 'event: refusal\ndata: {nope\n\n' + done, /not valid JSON/],
-    ['a payload off the contract', frame('refusal', { reason: 'x' }) + done, /did not match §10\.6/],
+    ['a payload off the contract', frame('refusal', { reason: 'x' }) + done, /not in the expected format/],
     ['a smuggled SQL field', frame('blocked', { rule: 'r', layer: 2, sql: 'x' }) + done, /unexpected field/],
   ]
 

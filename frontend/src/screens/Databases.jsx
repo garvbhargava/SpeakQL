@@ -15,7 +15,7 @@ import Upload from './databases/Upload.jsx'
 export default function Databases() {
   const { connections } = useSession()
   return (
-    <Shell title="Databases" context="§8">
+    <Shell title="Databases">
       <Title sub="An uploaded file states where it should live. Guessing produced a sprawl of single-table databases nobody could join across.">
         Databases
       </Title>

@@ -54,7 +54,7 @@ export default function People() {
   }
 
   return (
-    <Shell title="People and access" context="§3">
+    <Shell title="People and access">
       <Title sub="A row per person, a column per database, and the role each holds there. Somebody can be an analyst on one database and a viewer on another.">
         People and access
       </Title>
