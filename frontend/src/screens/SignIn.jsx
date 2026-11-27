@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import api from '../api'
 import { useSession } from '../session/SessionContext.jsx'
-import { CodeStep, Door, EMAIL, EmailField, Hint, Lede, Primary, Title, problemText } from '../components/door/Door.jsx'
+import { CodeStep, Door, EMAIL, EmailField, Hint, Primary, problemText } from '../components/door/Door.jsx'
 
 /**
  * Sign-in (§3.4, §3.5, §10.1; mockup #authRoot steps 1, 3 and 4).
@@ -59,12 +59,6 @@ export default function SignIn() {
             if (EMAIL.test(address) && !busy) start()
           }}
         >
-          <div className="inline-flex items-center gap-8 rounded-pill border border-rule bg-sunk px-10 py-4 mb-18 font-mono text-eyebrow tracking-eyebrow uppercase text-ink2">
-            <span className="w-6 h-6 rounded-pill bg-working motion-safe:animate-step-pulse" aria-hidden="true" />
-            Plain English to checked SQL
-          </div>
-          <Title hero>Ask your data anything.</Title>
-          <Lede>Plain English in. A checked number, a chart and a one-line explanation out.</Lede>
           <EmailField value={email} onChange={setEmail} />
           {/* The code's rules are told once the code is sent, on the next step
               (Garv, 27 Nov 2026); here a line appears only for a problem. */}
