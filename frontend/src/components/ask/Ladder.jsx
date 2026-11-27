@@ -1,5 +1,5 @@
 import { STAGE_NAMES } from '../../api/contract.js'
-import { formatMs } from '../SealBand.jsx'
+import { formatMs, LABEL, MODE } from '../SealBand.jsx'
 import { routeSummary } from '../../screens/ask/answer.js'
 
 /**
@@ -27,7 +27,7 @@ const MARK = {
   failed: 'text-blocked',
 }
 
-export default function Ladder({ state, rail = false }) {
+export default function Ladder({ state, rail = false, seal = null }) {
   const { status, steps, terminal, done } = state
   const summary = status === 'done' && terminal && done ? summarise(state) : null
 
@@ -124,11 +124,14 @@ export default function Ladder({ state, rail = false }) {
         })}
       </ol>
       {summary && (
-        <div className={`flex items-start gap-8 mt-10 pt-12 border-t border-rule text-note motion-safe:animate-rise ${TEXT[tone]}`}>
-          <span className="font-semibold" aria-hidden="true">
-            {tone === 'verified' ? '✓' : tone === 'blocked' ? '✕' : '!'}
-          </span>
-          <span className="text-ink2">{summary.text}</span>
+        <div className="mt-10 pt-14 border-t border-rule motion-safe:animate-rise">
+          <div className={`flex items-start gap-8 text-note ${TEXT[tone]}`}>
+            <span className="font-semibold" aria-hidden="true">
+              {tone === 'verified' ? '✓' : tone === 'blocked' ? '✕' : '!'}
+            </span>
+            <span className="text-ink2" data-testid="ladder-summary">{summary.text}</span>
+          </div>
+          {seal && <SealFacts {...seal} />}
         </div>
       )}
     </div>
@@ -171,4 +174,31 @@ function summarise({ terminal, done, lastStep }) {
   if (type === 'refusal')
     return { text: `refused — the data cannot answer it · ${time}` }
   return null
+}
+
+const ROUTE = { local: 'Local model (CodeT5)', fallback: 'Gemma (fallback)' }
+
+/** The seal (§3.5) as a short list of facts at the foot of the rail. */
+export function SealFacts({ tone, route, confidence, showConfidence, latencyMs, rowCount, truncated, usedPending, note }) {
+  const facts = []
+  if (route) facts.push(['Model', ROUTE[route] ?? route])
+  if (showConfidence)
+    facts.push(['Confidence', typeof confidence === 'number' ? confidence.toFixed(2) : 'n/a'])
+  if (latencyMs !== null && latencyMs !== undefined) facts.push(['Time', formatMs(latencyMs)])
+  if (rowCount !== null && rowCount !== undefined)
+    facts.push(['Rows', `${rowCount.toLocaleString('en-US')}${truncated ? ' (truncated)' : ''}`])
+  return (
+    <dl className="mt-12 mb-0 rounded-r bg-sunk px-12 py-10 grid grid-cols-2 gap-x-10 gap-y-7" data-testid="seal" data-tone={tone}>
+      <dt className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 self-center">Outcome</dt>
+      <dd className={`m-0 text-note font-semibold ${MODE[tone] ?? MODE.answer}`}>{LABEL[tone] ?? tone}</dd>
+      {facts.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 self-center">{k}</dt>
+          <dd className="m-0 text-note text-ink tabular-nums">{v}</dd>
+        </div>
+      ))}
+      {usedPending && <dd className="col-span-2 m-0 text-note text-pending font-semibold">Includes your pending value</dd>}
+      {note && <dd className="col-span-2 m-0 text-note text-ink3">{note}</dd>}
+    </dl>
+  )
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import AnswerCard from './AnswerCard.jsx'
+import AnswerCard, { sealOf } from './AnswerCard.jsx'
+import { SealFacts } from './Ladder.jsx'
 import Chart from './Chart.jsx'
 import { STREAMS } from '../../api/mock.js'
 import { explanationOf, outcomeOf } from '../../screens/ask/answer.js'
@@ -17,7 +18,14 @@ function ended(name) {
 
 function card(name, persona = 'workbench', props = {}) {
   const { terminal, done } = ended(name)
-  const view = render(<AnswerCard terminal={terminal} done={done} persona={persona} {...props} />)
+  // The seal now sits under the pipeline in the rail (Garv, 27 Nov 2026);
+  // drawn beside the card here so each outcome is still checked with its seal.
+  const view = render(
+    <>
+      <AnswerCard terminal={terminal} done={done} persona={persona} {...props} />
+      <SealFacts {...sealOf(terminal, done, persona)} />
+    </>,
+  )
   return { ...view, terminal, done, text: () => view.container.textContent }
 }
 
@@ -47,7 +55,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.getByTestId('chart').dataset.chart).toBe('bar')
     expect(screen.getByTestId('chart').querySelectorAll('rect')).toHaveLength(2)
     expect(screen.getByTestId('explanation').textContent).toContain('West had the highest sales')
-    expect(text()).toContain('confidence 0.91')
+    expect(text()).toMatch(/Confidence\s*0\.91/)
     expect(text()).toContain('1.8 s') // done.latency_ms (A3)
     const rows = within(screen.getByTestId('rows')).getAllByRole('row')
     expect(rows).toHaveLength(3) // the header and both rows
@@ -58,7 +66,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
   it('answer, Readout: no chart and no confidence, not one row fewer (A2, tests 63, 127)', () => {
     const { text } = card('sales', 'readout')
     expect(screen.queryByTestId('chart')).toBeNull()
-    expect(text()).not.toContain('confidence')
+    expect(text()).not.toMatch(/confidence/i)
     expect(text()).toContain('Chart withheld · data shown in full')
     expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
     expect(screen.getByTestId('explanation')).toBeTruthy()
@@ -70,13 +78,15 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.queryByTestId('chart')).toBeNull()
     rerender(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
     expect(screen.getByTestId('chart')).toBeTruthy()
-    expect(container.textContent).toContain('confidence 0.91')
+    expect(container.textContent).not.toMatch(/confidence/i) // the confidence lives in the rail's seal
+    expect(sealOf(terminal, done, 'workbench').showConfidence).toBe(true)
+    expect(sealOf(terminal, done, 'readout').showConfidence).toBe(false)
   })
 
   it('low confidence: the amber strip and "confidence n/a", exactly when seal.escalated (A4, test 44)', () => {
     const { text, unmount } = card('lowconf')
     expect(screen.getByTestId('low-confidence')).toBeTruthy()
-    expect(text()).toContain('confidence n/a')
+    expect(text()).toMatch(/Confidence\s*n\/a/)
     expect(text()).toContain('fallback')
     expect(screen.getByTestId('seal').dataset.tone).toBe('caution')
     unmount()
