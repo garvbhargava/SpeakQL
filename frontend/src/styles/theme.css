@@ -129,6 +129,11 @@
   --animate-rise: rise 0.34s cubic-bezier(0.2, 0.8, 0.25, 1) both;
   --animate-step-pulse: step-pulse 0.95s ease-in-out infinite;
   --animate-spin-ring: spin-ring 0.72s linear infinite;
+  /* the front door's pipeline orbit: one lap is the twelve steps, a second each */
+  --animate-orbit: spin-ring 12s linear infinite;
+  --animate-node-lit: node-lit 12s linear infinite;
+  --animate-caret: caret 1.05s steps(1) infinite;
+  --animate-swap: swap 0.5s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 
   @keyframes fade {
     from {
@@ -170,6 +175,39 @@
   @keyframes spin-ring {
     to {
       transform: rotate(360deg);
+    }
+  }
+  @keyframes node-lit {
+    0%,
+    8%,
+    100% {
+      opacity: 0;
+    }
+    1%,
+    4% {
+      opacity: 1;
+    }
+  }
+  @keyframes caret {
+    0%,
+    50% {
+      opacity: 1;
+    }
+    51%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes swap {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+      filter: blur(2px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+      filter: none;
     }
   }
 }
@@ -269,6 +307,20 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* The front door's dotted ground: a quiet grid the pipeline orbit sits on. */
+@utility bg-dots {
+  background-image: radial-gradient(var(--color-rule2) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+
+/* The front door's headline accent: ink fading into the working blue. */
+@utility text-sheen {
+  background-image: linear-gradient(100deg, var(--color-ink) 20%, var(--color-working) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 /* The brand mark's frame: the one border that is neither 1px nor 2px. */

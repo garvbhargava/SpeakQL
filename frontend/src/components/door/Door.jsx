@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Brand from '../Brand.jsx'
+import Orbit from './Orbit.jsx'
 
 /**
  * The front door's pieces (mockup #authRoot), shared by sign-in, sign-up
@@ -12,57 +13,40 @@ const DIGITS = 6
 
 export function Door({ children }) {
   return (
-    <main className="min-h-full grid place-items-center px-24 py-40 overflow-y-auto">
-      <div className="w-full max-w-console grid md:grid-cols-2 bg-panel border border-rule rounded-r shadow-lift overflow-hidden animate-rise">
-        <section className="px-40 py-44 flex flex-col">
-          <div className="mb-34">
-            <Brand />
-          </div>
-          {children}
-        </section>
-        <HowItWorks />
-      </div>
+    <main className="min-h-full grid md:grid-cols-2 bg-panel">
+      <section className="flex flex-col px-40 py-36 min-h-full">
+        <Brand />
+        <div className="flex-1 flex items-center py-40">
+          <div className="w-full max-w-door mx-auto motion-safe:animate-rise">{children}</div>
+        </div>
+        <Promises />
+      </section>
+      <Orbit />
     </main>
   )
 }
 
-/** The right half of the front door: what SpeakQL does, in three plain steps.
- *  Static and true of every answer; no scripted example (A5, CLAUDE.md 6-7). */
-const STEPS = [
-  ['Ask in plain English', 'Type a question the way you would ask a colleague. No SQL needed.'],
-  ['Checked before it runs', 'The query is read-only and validated by four safety layers.'],
-  ['A clear answer', 'A number, a chart, a one-line explanation, and every row behind it.'],
-]
-
-function HowItWorks() {
+/** Three promises every answer keeps, at the foot of the form. */
+function Promises() {
+  const items = ['Read-only by design', 'Checked SQL, never shown', 'Each company sees only its own']
   return (
-    <aside className="hidden md:flex flex-col justify-between gap-30 bg-sunk border-l border-rule px-40 py-44">
-      <div>
-        <div className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3 mb-22">How it works</div>
-        <ol className="list-none m-0 p-0 flex flex-col gap-22">
-          {STEPS.map(([title, text], i) => (
-            <li key={title} className="flex gap-13">
-              <span className="w-24 h-24 flex-none rounded-pill border border-rule2 bg-panel grid place-items-center font-mono text-meta text-ink2">
-                {i + 1}
-              </span>
-              <span>
-                <span className="block text-small font-semibold leading-tight mb-4">{title}</span>
-                <span className="block text-note text-ink2 leading-normal">{text}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div className="flex gap-8 items-start text-note text-ink2 leading-normal border-t border-rule pt-16">
-        <span className="w-6 h-6 rounded-pill bg-verified mt-6 flex-none" aria-hidden="true" />
-        <span>Questions can only read. Nothing you ask can change your data, and each company sees only its own.</span>
-      </div>
-    </aside>
+    <ul className="list-none m-0 p-0 flex flex-wrap gap-x-18 gap-y-6 text-note text-ink3">
+      {items.map((t) => (
+        <li key={t} className="flex items-center gap-6">
+          <span className="w-5 h-5 rounded-pill bg-verified" aria-hidden="true" />
+          {t}
+        </li>
+      ))}
+    </ul>
   )
 }
 
-export function Title({ children }) {
-  return (
+export function Title({ hero = false, children }) {
+  return hero ? (
+    <h2 className="text-headline font-semibold tracking-headline leading-headline text-balance text-sheen mt-0 mb-12">
+      {children}
+    </h2>
+  ) : (
     <h2 className="text-title font-semibold tracking-title leading-tight text-balance mt-0 mb-8">{children}</h2>
   )
 }

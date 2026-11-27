@@ -91,7 +91,7 @@ export default function SignUp({ invitation = false }) {
         >
           {invitation ? (
             <>
-              <Title>Accept your invitation.</Title>
+              <Title hero>Accept your invitation.</Title>
               <Lede>
                 Type the address the invitation was sent to. The invitation decides the organisation,
                 your role and your databases, so nothing else is asked.
@@ -99,7 +99,7 @@ export default function SignUp({ invitation = false }) {
             </>
           ) : (
             <>
-              <Title>Create your account.</Title>
+              <Title hero>Create your account.</Title>
               <Lede>
                 A work address joins your company, a personal one gets a workspace of its own. There is
                 no password anywhere in this product; we send a six-digit code instead.
