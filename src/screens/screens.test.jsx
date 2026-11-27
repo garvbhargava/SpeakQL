@@ -145,6 +145,10 @@ describe('Ask (A5, change list B)', () => {
       persona: 'workbench',
     })
     expect(screen.getByTestId('ladder-summary').textContent).toBe('answered locally in 1.8 s')
+    // The twelve steps stay in the rail beside the feed (Garv, 27 Nov 2026).
+    const rail = screen.getByTestId('rail-ladder')
+    expect(rail.querySelectorAll('[data-step]')).toHaveLength(12)
+    expect(rail.querySelectorAll('[data-state="done"]')).toHaveLength(12)
     expect(screen.queryByTestId('probes')).toBeNull()
     expect(findSql(document.body.textContent)).toEqual([])
   })
