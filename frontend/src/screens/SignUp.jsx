@@ -172,7 +172,7 @@ export default function SignUp({ invitation = false }) {
             There is no organisation to join. An invitation is issued <i>by</i> an organisation, and
             nobody from this domain has registered one, so an invitation to it cannot exist.
           </Lede>
-          <Strip className="mb-18">
+          <Strip label="Note" className="mb-18">
             This is the honest end of the branch, not a greyed-out button. The interface does not
             pretend the path could work and then fail you later.
           </Strip>
