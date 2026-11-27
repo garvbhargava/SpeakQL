@@ -13,7 +13,7 @@ import Chip from './Chip.jsx'
  * organisation screens first, as in the mockup, then Ask.
  */
 export default function Shell({ title, context, right, children, footer }) {
-  const { person, organisation, isOwner, connections, connectionId, setConnectionId, signOut, theme, toggleTheme } =
+  const { person, organisation, isOwner, connections, connectionId, setConnectionId, signOut } =
     useSession()
 
   return (
@@ -86,15 +86,6 @@ export default function Shell({ title, context, right, children, footer }) {
                 </div>
                 <div className="font-mono text-meta text-ink3 truncate">{person.product_role}</div>
               </div>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                title="Switch theme"
-                aria-label={`Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`}
-                className="flex-none border border-rule2 rounded-r w-26 h-24 grid place-items-center bg-panel text-chip hover:border-ink2"
-              >
-                {theme === 'dark' ? '☾' : '☀'}
-              </button>
               <button
                 type="button"
                 onClick={signOut}

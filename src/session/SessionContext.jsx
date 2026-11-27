@@ -19,26 +19,12 @@ import { whenSessionLost } from '../api/http.js'
 
 const SessionContext = createContext(null)
 
-const THEME_KEY = 'speakql.theme'
-
 export function SessionProvider({ children }) {
   const [me, setMe] = useState(null)
   const [connections, setConnections] = useState([])
   const [connectionId, setConnectionId] = useState(null)
   const [chosenPersona, setChosenPersona] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [theme, setTheme] = useState(readTheme)
-
-  // The ground turns over here and nowhere else: one attribute on <html>,
-  // re-valuing the theme's tokens. No component knows which one is on.
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-    try {
-      localStorage.setItem(THEME_KEY, theme)
-    } catch {
-      /* a remembered theme is a convenience, not a requirement */
-    }
-  }, [theme])
 
   const forget = useCallback(() => {
     setMe(null)
@@ -121,10 +107,8 @@ export function SessionProvider({ children }) {
       afterSignIn: load,
       refreshConnections,
       signOut,
-      theme,
-      toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
     }
-  }, [me, loading, connections, connectionId, chosenPersona, theme, load, refreshConnections, signOut])
+  }, [me, loading, connections, connectionId, chosenPersona, load, refreshConnections, signOut])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
@@ -133,16 +117,4 @@ export function useSession() {
   const value = useContext(SessionContext)
   if (!value) throw new Error('useSession was called outside SessionProvider')
   return value
-}
-
-function readTheme() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY)
-    if (stored === 'dark' || stored === 'light') return stored
-  } catch {
-    /* fall through to the default */
-  }
-  // Dark by default (A8), and not because of the system setting: an analyst
-  // holds this screen for an hour at a stretch reading figures off it (§3.1).
-  return 'dark'
 }
