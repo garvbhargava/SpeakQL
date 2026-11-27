@@ -59,32 +59,35 @@ export default function SignIn() {
             if (EMAIL.test(address) && !busy) start()
           }}
         >
-          <Title>Ask your warehouse a question in plain English.</Title>
-          <Lede>
-            Sign in with your email. There is no password anywhere in this product; we send a
-            six-digit code instead.
-          </Lede>
+          <Title>Ask your data anything.</Title>
+          <Lede>Plain English in; a checked number, a chart and a one-line explanation out.</Lede>
           <EmailField value={email} onChange={setEmail} />
-          <Hint tone={problem ? 'no' : 'idle'}>
-            {problem ?? 'We send a code to this address. It works once, and only for a few minutes.'}
-          </Hint>
-          <div className="flex gap-8 mt-14 items-center flex-wrap">
+          {/* The code's rules are told once the code is sent, on the next step
+              (Garv, 27 Nov 2026); here a line appears only for a problem. */}
+          {problem && <Hint tone="no">{problem}</Hint>}
+          <div className="mt-14">
             <Primary type="submit" disabled={!EMAIL.test(address) || busy}>
               {busy ? 'Sending…' : 'Continue'}
             </Primary>
-            <span className="text-note text-ink3">
-              New here?{' '}
-              <Link to="/sign-up" className="text-ink">
-                Create an account
-              </Link>
-            </span>
           </div>
+          <p className="text-note text-ink3 mt-14 mb-0">
+            New here?{' '}
+            <Link to="/sign-up" className="text-ink underline underline-offset-2 hover:text-ink2">
+              Create an account
+            </Link>
+          </p>
         </form>
       )}
 
       {step === 'code' && (
         <CodeStep
           email={address}
+          lede={
+            <>
+              We sent a six-digit code to <span className="font-mono text-ink">{address}</span>. It works once,
+              and only for a few minutes.
+            </>
+          }
           ttl={started?.ttl}
           resendAfter={started?.resendAfter}
           onVerify={async (code) => {
