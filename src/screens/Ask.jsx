@@ -112,8 +112,8 @@ export default function Ask() {
   return (
     <Shell title="Ask" context={connection?.name} footer={composer} aside={<Rail state={live} persona={persona} />}>
       {!connection && (
-        <Strip className="mb-18">
-          <b className="text-ink font-semibold">No database is granted to you yet.</b> Your owner grants
+        <Strip label="Note" className="mb-18">
+          No database is granted to you yet. Your owner grants
           access; until then there is nothing to ask.
         </Strip>
       )}
