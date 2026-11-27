@@ -148,7 +148,7 @@ function Cell({ value, pending, fillable, isOwner, edit, onCorrected }) {
       />
       <input
         aria-label={`Note for ${edit.pk_column} ${edit.pk_value}`}
-        placeholder="Why (required)"
+        placeholder="Reason (required)"
         value={note}
         onChange={(e) => setNote(e.target.value)}
         className="field text-note min-h-34 py-5"
