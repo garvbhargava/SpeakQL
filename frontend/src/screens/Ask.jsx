@@ -68,7 +68,7 @@ export default function Ask() {
           ask(draft)
         }}
       >
-        <div className="border border-rule2 rounded-r bg-panel px-12 py-10 transition focus-within:border-focus-edge focus-within:shadow-ring">
+        <div className="border border-rule2 rounded-card bg-panel shadow-card px-14 py-11 transition focus-within:border-working focus-within:shadow-focus">
           <label htmlFor="question" className="sr-only">
             Your question
           </label>

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../session/SessionContext.jsx'
 import Brand from './Brand.jsx'
@@ -76,35 +77,16 @@ export default function Shell({ title, context, right, children, footer, aside }
           ))}
         </nav>
 
-        {person && (
-          <div className="flex-none border-t border-rule px-16 pt-11 pb-13 bg-sunk">
-            <div className="flex items-center gap-8">
-              <Avatar text={person.email} />
-              <div className="min-w-0 flex-auto">
-                <div className="text-note font-semibold leading-tight truncate" data-testid="who">
-                  {person.email}
-                </div>
-                <div className="font-mono text-meta text-ink3 truncate">{person.product_role}</div>
-              </div>
-              <button
-                type="button"
-                onClick={signOut}
-                title="Sign out"
-                aria-label="Sign out"
-                className="flex-none border border-rule2 rounded-r w-26 h-24 grid place-items-center bg-panel text-chip hover:border-ink2"
-              >
-                ⏻
-              </button>
-            </div>
-          </div>
-        )}
       </aside>
 
       <div className="relative flex flex-col overflow-hidden bg-paper min-w-0">
         <header className="h-(--bar-h) flex-none flex items-center gap-12 px-22 border-b border-rule bg-panel">
           <h1 className="text-lead font-semibold m-0">{title}</h1>
           {context && <span className="font-mono text-note text-ink3">{context}</span>}
-          <div className="ml-auto flex items-center gap-12">{right}</div>
+          <div className="ml-auto flex items-center gap-12">
+            {right}
+            {person && <AccountMenu person={person} organisation={organisation} onSignOut={signOut} />}
+          </div>
         </header>
         <div className="flex-auto flex min-h-0">
           <div className="flex-auto flex flex-col min-w-0">
@@ -124,6 +106,102 @@ export default function Shell({ title, context, right, children, footer, aside }
         </div>
       </div>
     </div>
+  )
+}
+
+/** The signed-in person, top right: a pill that opens a small card. */
+function AccountMenu({ person, organisation, onSignOut }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const away = (e) => box.current && !box.current.contains(e.target) && setOpen(false)
+    const esc = (e) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+
+  return (
+    <div className="relative" ref={box}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Account"
+        className={`flex items-center gap-8 pl-4 pr-10 py-4 rounded-pill border bg-panel shadow-field transition-all ${
+          open ? 'border-working shadow-focus' : 'border-rule hover:border-rule2'
+        }`}
+      >
+        <Initials text={person.email} />
+        <span className="text-left leading-tight hidden md:block">
+          <span className="block text-note font-semibold max-w-180 truncate" data-testid="who">
+            {person.email}
+          </span>
+          <span className="block font-mono text-meta text-ink3">{person.product_role}</span>
+        </span>
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          className={`text-ink3 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        >
+          <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full mt-8 w-280 z-50 rounded-card border border-rule bg-panel shadow-pop p-6 animate-rise"
+        >
+          <div className="flex items-center gap-11 px-10 pt-10 pb-12">
+            <Initials text={person.email} large />
+            <div className="min-w-0">
+              <div className="text-small font-semibold truncate">{person.email}</div>
+              <div className="mt-3">
+                <Chip tone={person.product_role === 'owner' ? 'verified' : 'neutral'}>{person.product_role}</Chip>
+              </div>
+            </div>
+          </div>
+          {organisation && (
+            <div className="mx-4 mb-6 px-10 py-9 rounded-r bg-sunk">
+              <div className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3">Organisation</div>
+              <div className="text-note font-medium mt-2 truncate">{organisation.name}</div>
+              <div className="font-mono text-meta text-ink3 truncate">{organisation.domain ?? 'personal workspace'}</div>
+            </div>
+          )}
+          <div className="border-t border-rule mt-4 pt-4">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              className="w-full flex items-center gap-9 px-10 py-8 rounded-r text-note text-ink2 hover:bg-tint-blocked hover:text-blocked transition-colors"
+            >
+              <span aria-hidden="true">⏻</span>
+              Sign out
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Initials({ text, large = false }) {
+  return (
+    <span
+      className={`${large ? 'w-40 h-40 text-note' : 'w-28 h-28 text-tag'} flex-none rounded-pill grid place-items-center font-mono font-semibold bg-solid text-on-solid`}
+      aria-hidden="true"
+    >
+      {initials(text)}
+    </span>
   )
 }
 

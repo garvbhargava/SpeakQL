@@ -23,7 +23,7 @@ export function Section({ children }) {
 
 export function Card({ children, className = '', ...rest }) {
   return (
-    <div className={`border border-rule rounded-r bg-panel px-18 py-16 ${className}`} {...rest}>
+    <div className={`border border-rule rounded-card bg-panel shadow-card px-20 py-18 ${className}`} {...rest}>
       {children}
     </div>
   )
@@ -49,7 +49,7 @@ export function Field({ label, className = '', ...rest }) {
     <label className={`flex flex-col gap-4 text-note text-ink2 ${className}`}>
       <span>{label}</span>
       <input
-        className="border border-rule2 rounded-r px-10 py-7 text-small bg-panel text-ink outline-none transition focus:border-focus-edge focus:shadow-ring"
+        className="field text-small"
         {...rest}
       />
     </label>
