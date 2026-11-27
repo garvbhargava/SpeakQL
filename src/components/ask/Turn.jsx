@@ -12,7 +12,7 @@ import { Correction } from './Gaps.jsx'
  * when the turn appears; the persona can change afterwards without asking
  * again (test 65), because the card only decides what to show.
  */
-export default function Turn({ request, persona, onDone }) {
+export default function Turn({ request, persona, onDone, onState }) {
   const { state, start, choose, retry } = useAnswerStream()
   const reported = useRef(null)
   // Corrections made from this answer. After each one the answer is asked
@@ -35,6 +35,11 @@ export default function Turn({ request, persona, onDone }) {
       onDone?.(state.done)
     }
   }, [state.done, onDone])
+
+  // The newest turn shows its twelve steps in the rail beside the feed.
+  useEffect(() => {
+    onState?.(state)
+  }, [state, onState])
 
   const { status, terminal, done, error, choice } = state
   const answered = terminal && terminal.type !== 'error'
