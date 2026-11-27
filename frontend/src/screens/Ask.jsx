@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from '../session/SessionContext.jsx'
 import Shell from '../components/Shell.jsx'
 import Strip from '../components/Strip.jsx'
+import Ladder from '../components/ask/Ladder.jsx'
 import Turn from '../components/ask/Turn.jsx'
 import { PROBES } from './ask/probes.js'
 
@@ -45,6 +46,9 @@ export default function Ask() {
   )
 
   const onDone = useCallback((done) => setThreadId(done.thread_id), [])
+  // The newest turn's stream state, for the pipeline rail.
+  const [live, setLive] = useState(null)
+  const onState = useCallback((state) => setLive(state), [])
 
   // Keep the newest turn in view as it grows.
   useEffect(() => {
@@ -89,11 +93,6 @@ export default function Ask() {
             className="w-full border-0 bg-transparent text-base text-ink resize-none outline-none min-h-21 leading-normal placeholder:text-ink3 focus-visible:shadow-none"
           />
           <div className="flex items-center gap-8 mt-9">
-            {connection && (
-              <span className="inline-flex items-center h-20 px-6 rounded-hair border border-rule2 font-mono text-meta tracking-chip uppercase text-ink2">
-                {connection.name} · {persona}
-              </span>
-            )}
             <div className="ml-auto">
               <button
                 type="submit"
@@ -105,18 +104,12 @@ export default function Ask() {
             </div>
           </div>
         </div>
-        <div className="flex gap-12 mt-8 text-chip text-ink3 flex-wrap">
-          <span>
-            <Kbd>Enter</Kbd> to ask · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> for a new line
-          </span>
-          <span className="ml-auto font-mono">Answers are logged for accuracy measurement</span>
-        </div>
       </form>
     </div>
   )
 
   return (
-    <Shell title="Ask" context={connection?.name} footer={composer}>
+    <Shell title="Ask" context={connection?.name} footer={composer} aside={<Rail state={live} />}>
       {!connection && (
         <Strip className="mb-18">
           <b className="text-ink font-semibold">No database is granted to you yet.</b> Your owner grants
@@ -142,8 +135,14 @@ export default function Ask() {
       )}
 
       <div data-testid="feed">
-        {turns.map((turn) => (
-          <Turn key={turn.id} request={turn.request} persona={persona} onDone={onDone} />
+        {turns.map((turn, i) => (
+          <Turn
+            key={turn.id}
+            request={turn.request}
+            persona={persona}
+            onDone={onDone}
+            onState={i === turns.length - 1 ? onState : undefined}
+          />
         ))}
       </div>
       <div ref={end} />
@@ -151,8 +150,18 @@ export default function Ask() {
   )
 }
 
-function Kbd({ children }) {
+/** The pipeline rail: the newest question's twelve steps, as they run. */
+const IDLE = { status: 'idle', steps: Array(12).fill('pending'), terminal: null, done: null }
+
+function Rail({ state }) {
   return (
-    <kbd className="font-mono text-meta border border-rule2 rounded-hair px-4 py-1 bg-sunk text-ink2">{children}</kbd>
+    <>
+      <Ladder state={state ?? IDLE} rail />
+      <p className="text-note text-ink3 leading-normal mt-12 mb-0">
+        {state
+          ? 'The newest question. Each step lights up when the server reports it.'
+          : 'Ask a question to watch the twelve steps run, one event each.'}
+      </p>
+    </>
   )
 }

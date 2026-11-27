@@ -12,7 +12,7 @@ import Chip from './Chip.jsx'
  * The navigator holds the screens this person may open: an owner's
  * organisation screens first, as in the mockup, then Ask.
  */
-export default function Shell({ title, context, right, children, footer }) {
+export default function Shell({ title, context, right, children, footer, aside }) {
   const { person, organisation, isOwner, connections, connectionId, setConnectionId, signOut } =
     useSession()
 
@@ -106,10 +106,22 @@ export default function Shell({ title, context, right, children, footer }) {
           {context && <span className="font-mono text-note text-ink3">{context}</span>}
           <div className="ml-auto flex items-center gap-12">{right}</div>
         </header>
-        <main className="flex-auto overflow-y-auto scroll-smooth" data-testid="scroll">
-          <div className="max-w-console mx-auto px-22 pt-26 pb-34">{children}</div>
-        </main>
-        {footer}
+        <div className="flex-auto flex min-h-0">
+          <div className="flex-auto flex flex-col min-w-0">
+            <main className="flex-auto overflow-y-auto scroll-smooth" data-testid="scroll">
+              <div className="max-w-console mx-auto px-22 pt-26 pb-34">{children}</div>
+            </main>
+            {footer}
+          </div>
+          {aside && (
+            <aside
+              className="hidden work:block w-(--rail-w) flex-none border-l border-rule bg-panel overflow-y-auto px-16 pt-26 pb-34"
+              aria-label="Pipeline"
+            >
+              {aside}
+            </aside>
+          )}
+        </div>
       </div>
     </div>
   )
