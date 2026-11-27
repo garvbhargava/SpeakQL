@@ -74,6 +74,14 @@ describe('Sign-in (§3.4, §10.1)', () => {
     expect(screen.getByText(/It works once, and only for a few minutes/)).toBeTruthy()
   })
 
+  it('the front door shows the twelve steps and suggested questions, never an answer', async () => {
+    app('/sign-in')
+    const orbit = await screen.findByRole('complementary', { name: 'How SpeakQL answers' })
+    expect(orbit.textContent).toContain('Run read-only')
+    expect(orbit.textContent).toContain('Which region had the highest sales in Q4 2025?')
+    expect(orbit.textContent).not.toMatch(/482,140|SELECT/)
+  })
+
   it('has one ground: no theme switch in the console', async () => {
     signedIn(createMockFetch({ chunks: 11 }))
     await screen.findByTestId('probes')

@@ -59,7 +59,11 @@ export default function SignIn() {
             if (EMAIL.test(address) && !busy) start()
           }}
         >
-          <Title>Ask your data anything.</Title>
+          <div className="inline-flex items-center gap-8 rounded-pill border border-rule bg-sunk px-10 py-4 mb-18 font-mono text-eyebrow tracking-eyebrow uppercase text-ink2">
+            <span className="w-6 h-6 rounded-pill bg-working motion-safe:animate-step-pulse" aria-hidden="true" />
+            Plain English to checked SQL
+          </div>
+          <Title hero>Ask your data anything.</Title>
           <Lede>Plain English in. A checked number, a chart and a one-line explanation out.</Lede>
           <EmailField value={email} onChange={setEmail} />
           {/* The code's rules are told once the code is sent, on the next step
