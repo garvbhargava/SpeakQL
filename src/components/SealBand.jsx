@@ -14,7 +14,7 @@
  * confidence at all, and says what it withheld.
  */
 
-const LABEL = {
+export const LABEL = {
   answer: 'Answered',
   incomplete: 'Incomplete',
   caution: 'Low confidence',
@@ -34,7 +34,7 @@ const GROUND = {
   refusal: 'bg-sunk',
 }
 
-const MODE = {
+export const MODE = {
   answer: 'text-verified',
   incomplete: 'text-caution',
   caution: 'text-caution',

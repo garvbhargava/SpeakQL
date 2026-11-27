@@ -3,6 +3,7 @@ import { useSession } from '../session/SessionContext.jsx'
 import Shell from '../components/Shell.jsx'
 import Strip from '../components/Strip.jsx'
 import Ladder from '../components/ask/Ladder.jsx'
+import { sealOf } from '../components/ask/AnswerCard.jsx'
 import Turn from '../components/ask/Turn.jsx'
 import { PROBES } from './ask/probes.js'
 
@@ -109,7 +110,7 @@ export default function Ask() {
   )
 
   return (
-    <Shell title="Ask" context={connection?.name} footer={composer} aside={<Rail state={live} />}>
+    <Shell title="Ask" context={connection?.name} footer={composer} aside={<Rail state={live} persona={persona} />}>
       {!connection && (
         <Strip className="mb-18">
           <b className="text-ink font-semibold">No database is granted to you yet.</b> Your owner grants
@@ -153,6 +154,7 @@ export default function Ask() {
 /** The pipeline rail: the newest question's twelve steps, as they run. */
 const IDLE = { status: 'idle', steps: Array(12).fill('pending'), terminal: null, done: null }
 
-function Rail({ state }) {
-  return <Ladder state={state ?? IDLE} rail />
+function Rail({ state, persona }) {
+  const seal = state?.status === 'done' && state.terminal ? sealOf(state.terminal, state.done, persona) : null
+  return <Ladder state={state ?? IDLE} rail seal={seal} />
 }
