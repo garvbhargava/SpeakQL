@@ -60,17 +60,17 @@ export default function SignIn() {
           }}
         >
           <Title>Ask your data anything.</Title>
-          <Lede>Plain English in; a checked number, a chart and a one-line explanation out.</Lede>
+          <Lede>Plain English in. A checked number, a chart and a one-line explanation out.</Lede>
           <EmailField value={email} onChange={setEmail} />
           {/* The code's rules are told once the code is sent, on the next step
               (Garv, 27 Nov 2026); here a line appears only for a problem. */}
           {problem && <Hint tone="no">{problem}</Hint>}
-          <div className="mt-14">
-            <Primary type="submit" disabled={!EMAIL.test(address) || busy}>
+          <div className="mt-16">
+            <Primary wide type="submit" disabled={!EMAIL.test(address) || busy}>
               {busy ? 'Sending…' : 'Continue'}
             </Primary>
           </div>
-          <p className="text-note text-ink3 mt-14 mb-0">
+          <p className="text-note text-ink3 mt-18 mb-0 text-center">
             New here?{' '}
             <Link to="/sign-up" className="text-ink underline underline-offset-2 hover:text-ink2">
               Create an account
