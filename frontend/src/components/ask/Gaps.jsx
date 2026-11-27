@@ -52,12 +52,12 @@ export default function Gaps({ incomplete, pendingCells = [], onCorrected }) {
         </span>
       </div>
       {external && (
-        <Strip className="mb-10" data-testid="external-strip">
+        <Strip label="Note" className="mb-10" data-testid="external-strip">
           Missing cells are marked, but corrections are only available on databases SpeakQL hosts.
         </Strip>
       )}
       {why === 'read_only' && (
-        <Strip className="mb-10" data-testid="read-only-strip">
+        <Strip label="Note" className="mb-10" data-testid="read-only-strip">
           The owner has marked <code className="text-code">{incomplete.table}</code> read-only, so its gaps cannot be filled.
         </Strip>
       )}

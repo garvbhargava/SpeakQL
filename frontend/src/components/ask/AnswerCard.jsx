@@ -93,29 +93,21 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
               <Chip tone="awaiting">Assumption made</Chip>
             </span>
           )}
-          {incomplete && (
-            <span className="font-mono text-chip text-caution">
-              short — {plural(incomplete.excluded_rows, 'row')} {incomplete.excluded_rows === 1 ? 'has' : 'have'} no value
-            </span>
-          )}
         </div>
 
         {seal.escalated && (
-          <Strip tone="caution" className="mb-15" data-testid="low-confidence">
-            <b className="text-ink font-semibold">Low confidence.</b> The local model&apos;s query was
+          <Strip tone="caution" label="Note" className="mb-15" data-testid="low-confidence">
+            Low confidence. The local model&apos;s query was
             not used (it was not confident enough, or the database refused it), so Gemma wrote this
             one instead. Check how the question was read before you quote the number.
           </Strip>
         )}
 
         {incomplete && (
-          <Strip tone="caution" className="mb-15" data-testid="incomplete">
+          <Strip tone="caution" label="Note" className="mb-15" data-testid="incomplete">
             {plural(incomplete.excluded_rows, 'row')} {incomplete.excluded_rows === 1 ? 'has' : 'have'} no
-            value in <code className="text-code">{incomplete.column}</code>.{' '}
-            <b className="text-ink font-semibold">
-              Rows with no value are excluded from the total rather than counted as zero
-            </b>
-            , so the number above is short until they are filled in.
+            value in {String(incomplete.column).split('.').pop()}. Rows with no value are excluded from the
+            total rather than counted as zero, so the number above is short until they are filled in.
           </Strip>
         )}
 
@@ -318,7 +310,7 @@ function Blocked({ blocked, latencyMs }) {
           })}
         </ol>
         {layer === 2 && kind && WRITES.includes(kind.toUpperCase()) && (
-          <Strip tone="blocked" className="mt-14" data-testid="layer-3-note">
+          <Strip tone="blocked" label="Note" className="mt-14" data-testid="layer-3-note">
             <b className="text-ink font-semibold">Even if the validator had passed it</b>, layer 3 would
             have failed it at the database: <code className="text-code">speakql_ro</code> holds no {kind}{' '}
             privilege of any kind.
@@ -353,8 +345,8 @@ function Clarification({ clarification, latencyMs, onChoose, choosing }) {
             </button>
           ))}
         </div>
-        <Strip>
-          <b className="text-ink font-semibold">One round, then it commits.</b> The reading you choose
+        <Strip label="Note">
+          One round, then it commits. The reading you choose
           is recorded with this answer, and the question continues from there.
         </Strip>
       </div>

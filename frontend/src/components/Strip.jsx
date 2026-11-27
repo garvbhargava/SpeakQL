@@ -9,7 +9,17 @@ const EDGE = {
   awaiting: 'border-l-awaiting',
 }
 
-export default function Strip({ tone = 'neutral', children, className = '', ...rest }) {
+// The label's colour, when a strip leads with one ("Note", Garv, 27 Nov 2026).
+const INK = {
+  neutral: 'text-ink',
+  caution: 'text-caution',
+  verified: 'text-verified',
+  pending: 'text-pending',
+  blocked: 'text-blocked',
+  awaiting: 'text-awaiting',
+}
+
+export default function Strip({ tone = 'neutral', label, children, className = '', ...rest }) {
   return (
     <div
       className={
@@ -19,6 +29,7 @@ export default function Strip({ tone = 'neutral', children, className = '', ...r
       data-tone={tone}
       {...rest}
     >
+      {label && <span className={`flex-none font-semibold ${INK[tone] ?? INK.neutral}`}>{label}:</span>}
       <div className="min-w-0">{children}</div>
     </div>
   )
