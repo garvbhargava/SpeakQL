@@ -63,25 +63,53 @@ export default function Ladder({ state, rail = false }) {
     )
   }
 
+  // The rail: a track down the marks fills to the furthest step reached; the
+  // running row is swept by a soft light, a tick pops in, a stop shakes once.
+  // The furthest step reached without a gap: a blocked question stops the
+  // track where it was stopped, even though step 12 still records it.
+  let reached = -1
+  while (reached < 11 && steps[reached + 1] !== 'pending') reached += 1
+  const fill = reached <= 0 ? 0 : (reached / 11) * TRACK
+  const failed = steps.includes('failed')
   return (
     <div className="border border-rule rounded-r bg-panel overflow-hidden" data-testid="rail-ladder">
       <div className="flex justify-between px-12 py-7 bg-sunk border-b border-rule font-mono text-eyebrow tracking-caps uppercase text-ink3">
         <span>Pipeline</span>
-        <span>12 steps</span>
+        <span>{reached < 0 ? '12 steps' : `${steps.filter((st) => st === 'done').length} / 12`}</span>
       </div>
-      <ol className="py-5 m-0 list-none pl-0">
+      <ol className="relative py-6 m-0 list-none pl-0">
+        <span className="absolute left-43 top-18 w-2 h-264 rounded-pill bg-rule" aria-hidden="true" />
+        <span
+          className={`absolute left-43 top-18 w-2 rounded-pill transition-all duration-500 ease-out ${failed ? 'bg-blocked' : status === 'done' ? 'bg-verified' : 'bg-working'}`}
+          style={{ height: fill }}
+          aria-hidden="true"
+        />
         {STAGE_NAMES.map((name, i) => (
           <li
             key={name}
-            className={`flex items-center gap-10 h-24 px-12 text-note transition-colors ${ROW[steps[i]]}`}
+            className={`relative flex items-center gap-10 h-24 px-12 text-note overflow-hidden transition-colors duration-300 ${ROW[steps[i]]} ${
+              steps[i] === 'working' ? 'bg-tint-working' : ''
+            } ${steps[i] === 'failed' ? 'motion-safe:animate-shake' : ''}`}
             data-step={i + 1}
             data-state={steps[i]}
           >
-            <span className="font-mono text-meta text-rule2 w-15 flex-none">{i + 1}</span>
-            <span className={`w-11 flex-none grid place-items-center font-mono text-meta ${MARK[steps[i]]}`} aria-hidden="true">
+            {steps[i] === 'working' && (
+              <span
+                className="absolute inset-0 bg-linear-to-r from-transparent via-sweep to-transparent motion-safe:animate-sweep"
+                aria-hidden="true"
+              />
+            )}
+            <span className="relative font-mono text-meta text-rule2 w-15 flex-none">{i + 1}</span>
+            <span
+              key={steps[i]}
+              className={`relative w-14 h-14 flex-none grid place-items-center rounded-pill bg-panel font-mono text-meta ${MARK[steps[i]]} ${
+                steps[i] === 'done' || steps[i] === 'failed' ? 'motion-safe:animate-pop' : ''
+              }`}
+              aria-hidden="true"
+            >
               {GLYPH[steps[i]]}
             </span>
-            <span className="flex-auto min-w-0 truncate">{name}</span>
+            <span className="relative flex-auto min-w-0 truncate">{name}</span>
             <span className="sr-only">{steps[i]}</span>
           </li>
         ))}
@@ -97,6 +125,8 @@ export default function Ladder({ state, rail = false }) {
     </div>
   )
 }
+
+const TRACK = 264 // eleven rows of 24 px between the first mark and the last
 
 /** The step to name in the feed's one line: the one working, else the last failed, else the last done. */
 function current(steps) {

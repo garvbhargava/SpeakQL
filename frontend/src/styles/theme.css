@@ -134,6 +134,10 @@
   --animate-node-lit: node-lit 12s linear infinite;
   --animate-caret: caret 1.05s steps(1) infinite;
   --animate-swap: swap 0.5s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+  /* the pipeline rail: a tick pops in, the running row is swept, a stop shakes once */
+  --animate-pop: pop 0.38s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+  --animate-sweep: sweep 1.4s ease-in-out infinite;
+  --animate-shake: shake 0.42s ease-in-out both;
 
   @keyframes fade {
     from {
@@ -196,6 +200,36 @@
     51%,
     100% {
       opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      transform: scale(0.3);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes shake {
+    0%,
+    100% {
+      transform: none;
+    }
+    25% {
+      transform: translateX(-3px);
+    }
+    75% {
+      transform: translateX(3px);
     }
   }
   @keyframes swap {

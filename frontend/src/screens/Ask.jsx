@@ -154,14 +154,5 @@ export default function Ask() {
 const IDLE = { status: 'idle', steps: Array(12).fill('pending'), terminal: null, done: null }
 
 function Rail({ state }) {
-  return (
-    <>
-      <Ladder state={state ?? IDLE} rail />
-      <p className="text-note text-ink3 leading-normal mt-12 mb-0">
-        {state
-          ? 'The newest question. Each step lights up when the server reports it.'
-          : 'Ask a question to watch the twelve steps run, one event each.'}
-      </p>
-    </>
-  )
+  return <Ladder state={state ?? IDLE} rail />
 }
