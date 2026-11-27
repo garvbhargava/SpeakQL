@@ -37,7 +37,7 @@ describe('Sign-in (§3.4, §10.1)', () => {
   it('requests a code, verifies it, keeps the session and opens the console', async () => {
     const fetchImpl = app('/ask')
     // No session: the guard sends the person to sign in.
-    await screen.findByText('Ask your data anything.')
+    await screen.findByRole('link', { name: 'Create an account' })
 
     await userEvent.type(screen.getByLabelText('Email'), 'garv@northwind.co')
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -64,7 +64,7 @@ describe('Sign-in (§3.4, §10.1)', () => {
 
   it("tells the code's rules only after Continue, and offers sign-up as a text link", async () => {
     app('/sign-in')
-    await screen.findByText('Ask your data anything.')
+    await screen.findByRole('link', { name: 'Create an account' })
     expect(screen.queryByText(/It works once/)).toBeNull()
     expect(screen.queryByText(/no password/)).toBeNull()
     expect(screen.getByRole('link', { name: 'Create an account' }).getAttribute('href')).toBe('/sign-up')
