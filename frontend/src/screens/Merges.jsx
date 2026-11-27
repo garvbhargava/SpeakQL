@@ -117,7 +117,7 @@ function Item({ item, isOwner, onDecide }) {
           )}
           <input
             aria-label={`Reason for rejecting ${item.row_key}`}
-            placeholder="Why (told to the member)"
+            placeholder="Reason (told to the member)"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             className="field text-note min-h-34 py-5"
