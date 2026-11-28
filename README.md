@@ -172,7 +172,8 @@ SpeakQL/                (main, and the Full-Stack branch)
 | [`Backend`](https://github.com/garvbhargava/SpeakQL/tree/Backend) | API, database layer, the four safety layers, model interfaces | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Backend/README.md) |
 | [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) | The interface — React 18, Vite and Tailwind CSS, both roles, every answer from the real API | [`README.md`](https://github.com/garvbhargava/SpeakQL/blob/Frontend/README.md) |
 | [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) | Backend and frontend wired together, one `docker compose up` | root and both folders |
-| [`Documents`](https://github.com/garvbhargava/SpeakQL/tree/Documents) | The specification PDFs; Backend Specification v6.1 is the one to build from | [Documentation](#documentation) |
+| [`Documents`](https://github.com/garvbhargava/SpeakQL/tree/Documents) | The PDFs: the specifications, Architecture, Working Module, QA, the Presentation Guide and the Measured Figures Addendum | [Documentation](#documentation) |
+| [`Project-Notes`](https://github.com/garvbhargava/SpeakQL/tree/Project-Notes) | The working notes: `CLAUDE.md`, `docs/` (handoff, viva notes, measured results, decisions D1–D26), the job-watcher scripts | `docs/handoff.md` |
 
 Each branch is **self-contained**: check out `Backend` and you have a complete,
 runnable API with its own tests; check out `Frontend` and you have the complete
@@ -297,7 +298,8 @@ the end-term.
 | `Backend` | ✅ Built to Backend Specification v6.1: the twelve-step pipeline, four safety layers, per-database engines, corrections and merges, uploads into hosted databases, the answer stream, both models trained in-house, and the measured evaluation |
 | `Frontend` | ✅ The React interface: sign-in, Ask with the live pipeline steps, corrections, Databases, People and Merge requests, all from the real API |
 | `Full-Stack` | ✅ Both together, with one `docker compose up` |
-| `Documents` | ✅ Backend Specification v6.1, Complete Logic, the Frontend Specification and the QA and Evaluation Report |
+| `Documents` | ✅ The specifications, Architecture, Working Module, QA, the Presentation Guide and the Measured Figures Addendum |
+| `Project-Notes` | ✅ The handoff, viva notes, measured results and every decision |
 
 **Not built, by design:** voice input, CSV and report export, and the merge
 mail digests, which the specification lists as optional extras.
@@ -312,10 +314,14 @@ right.
 
 | Document | What it covers | Status |
 |---|---|---|
+| **Architecture** | The layers, containers, the path of one question, the machine-learning design, security, data and the design decisions | 27 November 2026 |
+| **Working Module** | Every module and how they work together; then the full setup: install, start, sign in, DBeaver, troubleshooting | 27 November 2026 |
+| **Presentation Guide** | The backend workflow, the models and what they mean, the database and its tables, the organisations, what works | 27 November 2026 |
+| **Measured Figures Addendum** | The specifications' expected figures replaced by the measured ones, and the interface decisions D23–D26 | 27 November 2026; overrides the specifications where they differ |
 | **Backend Specification v6.1** | Architecture, roles, the 12-step pipeline, safety layers, corrections, the API contract (§10), the seeded warehouses (§11.4), tests and the demo script (§14), build order and the work list from the Backend branch (§15) | Source of truth, 17 November 2026. Its appendix records why each change from v6 was made and how it was tested |
 | **Complete Logic** | How every part of the system decides what it decides, with six worked traces and the viva answers | Rewritten for v6.1 |
 | **Frontend Specification** | The design system, every screen, and the test matrix | Opens with a v6.1 change list; every page it touches is marked |
-| **QA and Evaluation Report** | How SpeakQL was tested and every measured result: tests, retrieval, the ablation on hand-written and synthetic questions, the threshold sweep, response times, the panel questions and security checks, the demo, and the limitations | 26 November 2026 |
+| **QA** (testing and evaluation report) | How SpeakQL was tested and every measured result: tests, retrieval, the ablation on hand-written and synthetic questions, the threshold sweep, response times, the panel questions and security checks, the demo, and the limitations | 26 November 2026; section 12 records the 27 November interface changes |
 | **Backend Plan** · Revision 5 | The design the Backend branch was built to | Superseded by v6.1, kept as a record |
 
 Reading order: Complete Logic first, then the Backend Specification for
