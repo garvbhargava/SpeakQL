@@ -1,0 +1,118 @@
+SpeakQL step 8: the hand-written test set (§14.1, "Model" row)
+To be filled in by Garv. Prepared 23 November 2026.
+
+WHAT IT IS FOR
+  The model numbers in the final documents come from this set, not from the synthetic test
+  split: retrieval recall@10 and execution accuracy on 50 or more questions written by a person
+  (§14.1; coding-steps step 8, item 9).
+
+WHY THE QUESTIONS MUST BE YOURS
+  The training questions were generated from templates. Questions written from those templates,
+  or by anyone who has studied them, could repeat their wording and make the scores look better
+  than they are. Your own wording is what keeps this set honestly held out.
+
+HOW TO WRITE THEM
+  1. Type each question after a number, as a manager would type it into SpeakQL. Vary the
+     wording and the length; it does not need to be polished. Each question stands on its own
+     (no follow-ups to an earlier one).
+  2. Each question needs one correct answer from Northwind's own data, found with one query:
+     no edits, no other company, no two questions in one, and nothing the tables cannot know
+     (there is no churn or cancellation data).
+  3. If a question ranks or picks "the best", say by what: by revenue, by number of orders.
+     Open choices belong to the clarifier, which is tested separately.
+  4. About a third should name a period: a month, a quarter, a year, an ISO week ("week 12 of
+     2025") or two dates. Name it ("March 2025", "Q2 2026") rather than "last month", so the
+     right answer does not change from day to day. The data runs from 1 January 2025 to
+     16 November 2026, so every month up to October 2026 is complete; sales targets cover
+     every quarter of 2025 and 2026.
+  5. Mix counts, totals, averages, lists and rankings.
+  6. Leave out the eight suggested questions on the Ask screen (§11.4); they are tested on
+     their own.
+  7. If you mean something specific, add it after " | ", for example which amount you mean.
+  Aim for about 55, so the set stays above 50 if a few are dropped. Empty lines are ignored.
+
+WHAT HAPPENS NEXT
+  The correct SQL is written for each question and run on northwind_dw read-only. You confirm
+  each answer. The set is then frozen, with its SHA-256 recorded, before any model sees it, and
+  step 8 measures the system on it.
+
+THE 18 TABLES (§11.4)
+  Sales                 regions, customers, orders, order_items, employees, sales_targets,
+                        promotions
+  Products and stock    products, categories, suppliers, warehouses, inventory, purchase_orders
+  Delivery and service  shipments, returns, support_tickets
+  Finance               invoices, payments
+
+==============================================================================================
+
+SALES (about 14)
+ 1.
+ 2.
+ 3.
+ 4.
+ 5.
+ 6.
+ 7.
+ 8.
+ 9.
+10.
+11.
+12.
+13.
+14.
+
+PRODUCTS AND STOCK (about 12)
+15.
+16.
+17.
+18.
+19.
+20.
+21.
+22.
+23.
+24.
+25.
+26.
+
+DELIVERY AND SERVICE (about 12)
+27.
+28.
+29.
+30.
+31.
+32.
+33.
+34.
+35.
+36.
+37.
+38.
+
+FINANCE (about 8)
+39.
+40.
+41.
+42.
+43.
+44.
+45.
+46.
+
+ACROSS AREAS: questions that need tables from two or more areas (about 9)
+47.
+48.
+49.
+50.
+51.
+52.
+53.
+54.
+55.
+
+SPARE
+56.
+57.
+58.
+59.
+60.

@@ -1,0 +1,61 @@
+Garv Bhargava
+1. Which region has the largest number of customers?
+2. Which customer has been with Northwind the longest?
+3. How many employees were hired during 2024?
+4. How many employees work in the West region?
+5. How many products are listed under Cartons?
+6. Which supplier provides the largest number of different products?
+7. What was the total value of orders placed in March 2026?
+8. Which order had the highest recorded value in 2026?
+9. Which customer placed the highest-value orders overall from January through June 2026?
+10. Which employee handled the most orders in the first quarter of 2026?
+11. What was the average order value for customers in the East region during 2025?
+12. Which shipping carrier handled the most units during 2026?
+13. Which warehouse shipped the most units of Cartons?
+14. Which product had the highest return quantity during the first quarter of 2026?
+15. What was the most frequently recorded reason for returns during 2025?
+16. Which product had the greatest number of units returned in 2026?
+17. How many invoices with a status of open or overdue had a due date before 1 October 2026?
+18. What was the total amount invoiced during the second quarter of 2026?
+19. How much money was received in payments during April 2026?
+20. Which payment method accounted for the largest total payment amount in 2025?
+21. How many product-and-warehouse stock records were below their reorder level?
+22. Which warehouse had the most products below their reorder levels?
+23. How many purchase orders are currently marked as ordered?
+24. Which promotion offered the highest percentage discount?
+25. How many promotions were active on 1 July 2026?
+26. Which region had the highest sales target for the fourth quarter of 2026?
+27. Which region recorded the largest gap between its sales and its quarterly target in the third quarter of 2026?
+28. Which customer opened the most support tickets during 2026?
+29. How many high-priority support tickets opened in 2026 have been closed so far in 2026?
+30. Among high-priority support tickets opened and closed so far in 2026, what was the average time taken to close them?
+31. Which customer placed the most orders in 2025?
+32. How many customers joined Northwind during 2025?
+33. Which region has had the fewest customers so far in 2026?
+34. Which employee has been with the company the longest?
+35. How many employees were hired in the first half of 2025?
+36. Which job title is held by the largest number of employees?
+37. Which product had the highest unit cost?
+38. How many products does each supplier provide?
+39. Which country is home to the largest number of Northwind suppliers?
+40. Which product category generated the highest sales revenue in 2026?
+41. What was the total quantity of products sold in January 2026?
+42. Which month in 2025 had the highest total order value?
+43. What was the total value of orders handled by employees in the South region during 2026?
+44. Which customer had the largest single order in 2025?
+45. How many orders were placed in the fourth quarter of 2025?
+46. What was the average time between an order being placed and being shipped in 2026?
+47. Which carrier delivered the most shipments in 2025?
+48. How many shipments were sent from each warehouse during the first half of 2026?
+49. Which product was returned most often because it was damaged?
+50. What was the total quantity of returned products in 2025?
+51. How many invoices were paid in full by their due dates during 2026?
+52. Which month in 2026 had the highest total invoice value?
+53. What is the total amount still outstanding on invoices with a status of open or overdue?
+54. Which supplier received the highest total value of purchase orders in 2026?
+55. What is the total value of purchase orders marked as received?
+56. Which product had the lowest stock level compared with its reorder level across all warehouses?
+57. How many products were out of stock at any warehouse on 31 October 2026?
+58. Which promotion ran for the longest period?
+59. Which region had the highest sales target across all four quarters of 2026?
+60. Which support ticket category had the most tickets opened during 2025?

@@ -1,0 +1,124 @@
+SpeakQL frontend: moving to a new computer
+Written 25 November 2026, from the frontend session. Outside git, like the rest of docs/.
+
+======================================================================
+1. WHERE EVERYTHING IS (all pushed to GitHub, nothing uncommitted)
+======================================================================
+
+Branch            Commit    State
+----------------  --------  -------------------------------------------------
+Frontend          88cd6b4   Step 4a merged (--no-ff). origin/Frontend = 88cd6b4
+v61/4a-react      89568be   Step 4a, finished and merged. Pushed
+v61/4b-react      7165344   Step 4b, checkpoint 1 of 7 finished. Pushed. NOT merged
+
+Work in the Frontend folder on branch v61/4b-react. Do not merge it into
+Frontend until 4b is finished and Garv approves.
+
+Frontend\.env is git-ignored and does not travel: recreate it (step 2 below).
+
+======================================================================
+2. SETTING UP THE FRONTEND ON THE NEW COMPUTER
+======================================================================
+
+Needs Node 20 (built on node 20.18.0, npm 10.8.2). No other tools.
+
+From the Frontend folder, on branch v61/4b-react:
+
+  a. npm install
+       Installs exactly what package-lock.json pins (React 18.3, Vite 5.4,
+       Vitest 2.1, Tailwind 4.3, @testing-library/react 15, jsdom 26).
+
+  b. Create Frontend\.env with this one line:
+       VITE_API_BASE=http://localhost:8000
+       (git-ignored; never commit it)
+
+  c. npm test
+       Expect: 9 test files, 159 tests passed.
+     npm run build
+       Expect: "built in ..." with no errors.
+     npm run audit:colour
+       Expect: "0 colours or one-off values outside src\styles\theme.css".
+
+  d. npm run dev
+       Vite on http://localhost:5173 (the port is pinned; the API's CORS
+       allows only 5173). The app calls the API at VITE_API_BASE.
+
+Signing in against the real API: the backend must be running on :8000.
+In console mail mode the six-digit code is written to the API log
+(docker compose logs api, in Backend). Codes last 5 minutes (sign-in) or
+10 minutes (sign-up), and five wrong codes lock the address for 15 minutes.
+
+======================================================================
+3. WHERE STEP 4B STANDS
+======================================================================
+
+4b is ordered by the §14.2 demo steps (Garv's instruction), so anything cut
+is an extra, not a demo step. One commit per checkpoint, each committed and
+pushed only after Garv approves it.
+
+DONE - Checkpoint 1 (7165344): demo steps 1 and 7
+  - /sign-up: the one question only for a new company domain ("joining" is
+    the mockup's dead end, nothing sent); the code step states what
+    verifying will do (owner / member pending approval / personal
+    workspace / invitation with its grants).
+  - /join?token=... accepts an invitation (the link the backend mailer sends).
+  - A pending member reads /me only and waits at /waiting.
+  - Sign-in and sign-up share one code step (src/components/door/Door.jsx).
+  - contract.js has the D10 fields from the backend's v61/5-internals,
+    marked "STEP 5 (D10)", and gaps 13-14 marked "PROPOSED (step 5)". All
+    are optional so the app works against the step 3 API (live today) and
+    the step 5 API.
+
+NEXT - Checkpoint 2: demo steps 2-5
+  Databases screen and the owner's navigation: list connections; register
+  an external database with its four checks (not-reached shown for checks
+  that did not run); upload into a new database and into an existing one,
+  with the row count, the resulting name and any refusal shown before
+  creation (gaps 13-14, PROPOSED); then ask about the uploaded table.
+
+Then:
+  Checkpoint 3 (demo 6): People and access: invite, approve a pending
+    signup, grant analyst/viewer, revoke, the access grid, read-only switch
+    per table (test 135).
+  Checkpoint 4 (demo 15, 16, 17, 19): filling gaps from an answer: owner
+    write + Undo (409 shows the live value, test 136); member write lands
+    pending (purple, "includes your pending value"); recalculate by
+    re-asking the message's resolved_question (D10: no rerun route);
+    strips for external databases (C4, test 134) and read-only tables (C3).
+    A note is required with every correction (EDIT_REQUIRE_NOTE).
+  Checkpoint 5 (demo 18, 20): merges: queue, approve/reject, stale (was /
+    proposed / is now), Apply anyway; the member's own requests; nav badge.
+  Checkpoint 6 (extras): thread history, Fill a gap, Your activity (from
+    threads), What you can reach, organisation summary (real counts only;
+    no invented or placeholder figures; a missing tile is fine).
+  Checkpoint 7: Full-Stack: linked checkout of the Full-Stack branch, git
+    subtree add backend/ and frontend/, a web service in docker compose:
+    nginx serving the build on 5173, passing /api through with response
+    buffering OFF for the answer stream. Docker commands need Garv's
+    approval.
+
+======================================================================
+4. THINGS TO KNOW BEFORE CONTINUING
+======================================================================
+
+- DO NOT put v61/5-internals on :8000 until v61/4b-react (with checkpoint 1)
+  is merged into Frontend. The merged Frontend (4a) checks stream events
+  strictly, and step 5's answer event always carries pending_cells; the
+  4a app would report every answer as "the answer stream broke off".
+  Checkpoint 1 accepts the D10 fields, so 4b works against both APIs.
+- When step 5 is live on :8000: tighten the D10 fields in contract.js from
+  optional to required, and wire 4b to them. D10 vs the proposed shapes:
+  incomplete.table/pk_column may be null (rows then not fillable);
+  incomplete.rows is capped at 100 (show "100 of N"); pending_cells is
+  always sent; thread.connection_id is null for older threads (read-only);
+  a stored turn's event name is free text; gaps 13-14 are not yet in any
+  backend branch.
+- Gaps 11, 12, 15 and 16 are left out of 4b (Garv).
+- Read first: CLAUDE.md, docs/coding-steps.md (step 4b), docs/decisions.md
+  (D9: three probe labels; D10: the 4b contract additions),
+  docs/step5-contract-gaps.md, docs/frontend-v6.1-changes.md.
+- Standing rule: when Garv approves a commit or merge, push that branch at
+  once, fast-forward only, never force. Merges into Frontend need his
+  explicit approval. No AI attribution anywhere.
+- The visual checks (headless Edge screenshots, the step f driver) ran from
+  a temporary scratchpad and do not move; they are not part of the project.

@@ -1,0 +1,262 @@
+SpeakQL: moving the backend to a new computer (everything from GitHub)
+Written 24 November 2026. Outside the public repository. Step 5 is paused at
+v61/5-internals d3f86d5.
+
+Commands are for Windows PowerShell (make is not installed); checksum lines use Git Bash.
+Every git, docker and npm command runs inside the folder it belongs to. Nothing here
+merges, reseeds or pushes to the public repository.
+
+WHERE EVERYTHING IS
+  github.com/garvbhargava/SpeakQL           the code: Backend, Frontend, Documents, v61/*
+  github.com/garvbhargava/SpeakQL-private   PRIVATE: docs/, CLAUDE.md, .claude/, SpeakQL-backups/,
+                                            migration/ (the :8000 dump with its passwords
+                                            removed, CONTENTS.txt, checksums), MANIFEST.txt
+    release "models-2026-11-24"             the files over 95 MB:
+        checkpoint-generator-run3.zip   233.8 MB  CodeT5-small, Run 3  (generator/ + SHA256SUMS)
+        checkpoint-retriever-run3.zip    87.6 MB  MiniLM               (retriever/ + SHA256SUMS)
+        checkpoint-generator-stage1.zip 233.8 MB  CodeT5 after stage 1 (Spider only): the measured
+                                                  "Spider only" configuration, and the start of any
+                                                  stage-2 retraining (generator-stage1/ + SHA256SUMS)
+        step1800-model.safetensors      230.8 MB  training backup, SpeakQL-backups/generator.progress-step1800-2026-11-23
+        step1800-optimiser.pt           461.6 MB  the same backup
+        SHA256SUMS                                the five above; also in the release notes
+  No .env travels. The new machine makes new keys and passwords.
+
+PREREQUISITES
+  Git for Windows, the GitHub CLI (gh), Docker Desktop (WSL 2) with at least 8 GB of memory
+  for Docker (Gemma alone takes about 4 GB), and Python 3.13 on the host.
+  gh auth login     (needed to clone the private repository and download the release)
+
+------------------------------------------------------------------------------------------
+1. CLONE BOTH REPOSITORIES AND RECREATE THE WORKTREES
+------------------------------------------------------------------------------------------
+  mkdir C:\Users\Garv\Desktop\Projects\SpeakQL
+  cd    C:\Users\Garv\Desktop\Projects\SpeakQL
+  git clone -b Backend https://github.com/garvbhargava/SpeakQL.git Backend
+  cd Backend
+  git worktree add ..\Backend-step3 v61/5-internals
+  git worktree add ..\Frontend     v61/4b-react
+  git worktree add ..\Documents    Documents
+  git worktree list
+    Expect: Backend d6b1128 [Backend], Backend-step3 d3f86d5 [v61/5-internals],
+    Frontend 7165344 [v61/4b-react], Documents 974298c [Documents].
+    Backend holds the repository's data for all of them: never delete it. The other branches
+    (main, Full-Stack, v61/1-warehouse, v61/2-training, v61/3-api, v61/4a-react) stay on
+    origin until they are needed.
+    .gitattributes keeps .sh, .py, .sql, Makefile and Dockerfile at LF. When building an
+    image from `git archive`, still use `git -c core.autocrlf=false archive` and
+    `git -c core.autocrlf=false apply`, or the export gets CRLF.
+
+  git clone https://github.com/garvbhargava/SpeakQL-private.git C:\Users\Garv\SpeakQL-private
+    (Its .gitattributes is `* -text`, so every file arrives byte for byte and the
+    checksums below hold.)
+
+------------------------------------------------------------------------------------------
+2. PUT THE PRIVATE FILES IN PLACE, AND DOWNLOAD AND VERIFY THE MODELS
+------------------------------------------------------------------------------------------
+  $P = "C:\Users\Garv\SpeakQL-private"
+  $S = "C:\Users\Garv\Desktop\Projects\SpeakQL"
+  Copy-Item -Recurse "$P\docs" "$S\docs" ; Copy-Item "$P\CLAUDE.md" $S
+  Copy-Item -Recurse "$P\.claude" "$S\.claude"
+  Copy-Item -Recurse "$P\SpeakQL-backups" C:\Users\Garv\SpeakQL-backups
+
+  $A = "C:\Users\Garv\SpeakQL-models-2026-11-24"
+  gh release download models-2026-11-24 -R garvbhargava/SpeakQL-private -D $A
+  Verify (Git Bash):
+    cd /c/Users/Garv/SpeakQL-models-2026-11-24 && sha256sum -c SHA256SUMS      (5 x OK)
+    and compare SHA256SUMS with the release notes.
+
+  Checkpoints, into both backend folders (the api mounts .\ml\checkpoints read-only):
+    foreach ($w in "Backend", "Backend-step3") {
+      $dst = "$S\$w\ml\checkpoints"
+      New-Item -ItemType Directory -Force $dst | Out-Null
+      Expand-Archive "$A\checkpoint-generator-run3.zip" $dst
+      Expand-Archive "$A\checkpoint-retriever-run3.zip" $dst
+    }
+  Verify, once per folder (Git Bash):
+    cd /c/Users/Garv/Desktop/Projects/SpeakQL/Backend/ml/checkpoints
+    sha256sum -c generator/SHA256SUMS retriever/SHA256SUMS
+        (the paths inside start with generator/ and retriever/, so run it from checkpoints/)
+    sha256sum -c /c/Users/Garv/SpeakQL-private/migration/checkpoints.sha256       (19 x OK)
+  generator/model.safetensors must be 61330928c29616cc... (Run 3).
+
+  Stage 1, into Backend only (ml.generator_train and the Step 8 evaluation find it there):
+    Expand-Archive "$A\checkpoint-generator-stage1.zip" "$S\Backend\ml\checkpoints"
+    (Git Bash) cd .../Backend/ml/checkpoints && sha256sum -c generator-stage1/SHA256SUMS
+    generator-stage1/model.safetensors must be 3b468f7a95f1e076...
+
+  The training backup, made whole again:
+    Copy-Item "$A\step1800-model.safetensors" `
+      C:\Users\Garv\SpeakQL-backups\generator.progress-step1800-2026-11-23\model.safetensors
+    Copy-Item "$A\step1800-optimiser.pt" `
+      C:\Users\Garv\SpeakQL-backups\generator.progress-step1800-2026-11-23\optimiser.pt
+    (Git Bash) cd /c/Users/Garv/SpeakQL-backups && sha256sum -c generator.progress-step1800-2026-11-23.sha256
+
+  Optional: Claude Code's notes (standing rules, step 5 state) live in
+  C:\Users\Garv\.claude\projects\c--Users-Garv-Desktop-Projects-SpeakQL\memory\ on the old
+  machine. They are not in either repository; copy them by hand if wanted.
+
+------------------------------------------------------------------------------------------
+3. A NEW Backend\.env, THEN RESTORE THE DUMP (DO NOT BOOTSTRAP :8000)
+------------------------------------------------------------------------------------------
+  cd $S\Backend
+  Copy-Item .env.example .env, then set NEW values (never reuse the old machine's):
+      SECRET_KEY, ENCRYPTION_KEY              different from each other
+      POSTGRES_PASSWORD                       role speakql_owner
+      APP_PASSWORD                            role speakql_app
+      RO_PASSWORD                             role speakql_ro
+      WRITE_PASSWORD                          role speakql_write
+      EDITS_PASSWORD                          role speakql_edits_rw
+      UPLOAD_PASSWORD                         role speakql_upload_ddl
+      META_DSN, RO_DSN, WRITE_DSN, EDITS_DSN, UPLOADS_DSN, SPEAKQL_OWNER_DSN
+                                              the same new passwords inside each DSN (these
+                                              lines are for host-side tools: the generator
+                                              evaluation reads RO_DSN from .env; the containers
+                                              build their own DSNs from the *_PASSWORD values)
+  Every other setting stays as .env.example gives it. These are the values the old machine
+  ran with: CONFIDENCE_THRESHOLD 0.55, RETRIEVAL_MIN_SIMILARITY 0.30, MAX_ROWS 5000,
+  STATEMENT_TIMEOUT_MS 10000, LLM_MODEL gemma3:4b, FREE_EMAIL_MODE personal_workspace.
+  A new ENCRYPTION_KEY loses nothing: the dump's connections hold no sealed credentials
+  (secret_cipher is NULL in both). A new SECRET_KEY ends old sign-ins, and there are none to
+  keep.
+
+  Never run `make bootstrap` (or `docker compose run --rm bootstrap` with its default
+  command) on this stack: it reseeds the warehouses with a new run date and breaks D8.
+  Never `make clean`. The compose file names this project speakql-backend
+  (ports 8000, 5432, 11434).
+
+  docker compose up -d db               # postgres:15; its first start creates speakql_owner
+                                        # with the new POSTGRES_PASSWORD, and an empty speakql_meta
+  docker compose ps                      # wait for db "healthy"
+  docker exec speakql-backend-db-1 psql -V      # 15.14 or newer: the dump uses \restrict
+  Verify the dump first (Git Bash):
+    cd /c/Users/Garv/SpeakQL-private/migration && sha256sum -c db.nopasswords.sha256
+  docker cp "$P\migration\db\speakql-backend-pg_dumpall.nopasswords.sql" speakql-backend-db-1:/tmp/dump.sql
+  docker exec speakql-backend-db-1 psql -U speakql_owner -d postgres -f /tmp/dump.sql -o /dev/null
+  docker exec speakql-backend-db-1 rm /tmp/dump.sql
+    Two errors are expected and harmless, because the image's first start already made them:
+      ERROR:  role "speakql_owner" already exists
+      ERROR:  database "speakql_meta" already exists
+    Any other ERROR: stop, keep the output, and ask before going on.
+    (Rehearsed on 24 Nov with the original dump in a throwaway postgres:15 container:
+    0 errors there, because its superuser was postgres. The two dumps differ only in the six
+    removed PASSWORD clauses.)
+    Do not pipe the dump through PowerShell (Get-Content | docker exec -i): PowerShell 5.1
+    re-encodes it.
+
+  Set the passwords. The dump carries none, so the five runtime roles now have no password,
+  and speakql_owner keeps the one the image gave it from POSTGRES_PASSWORD:
+      speakql_app         <- APP_PASSWORD
+      speakql_ro          <- RO_PASSWORD
+      speakql_write       <- WRITE_PASSWORD
+      speakql_edits_rw    <- EDITS_PASSWORD
+      speakql_upload_ddl  <- UPLOAD_PASSWORD
+      speakql_owner       <- POSTGRES_PASSWORD (already set at the first start)
+  Backend's own sql/00_roles.sql runs these ALTER ROLE ... PASSWORD statements and resets
+  the role attributes. It changes no row. Run it in the bootstrap container, which reads the
+  values from .env itself, so no password is typed or shown. Run it from Git Bash, in
+  Backend, not from PowerShell: PowerShell 5.1 strips the inner double quotes. The single
+  quotes keep the $ signs for the container's bash.
+    cd /c/Users/Garv/Desktop/Projects/SpeakQL/Backend
+    docker compose --profile setup run --rm --no-deps bootstrap bash -c 'psql "$SPEAKQL_OWNER_DSN" -v ON_ERROR_STOP=1 -v ro_password="$RO_PASSWORD" -v write_password="$WRITE_PASSWORD" -v edits_password="$EDITS_PASSWORD" -v upload_password="$UPLOAD_PASSWORD" -v app_password="$APP_PASSWORD" -f sql/00_roles.sql'
+  (`run --rm bootstrap bash -c '...'` replaces the bootstrap command: nothing is seeded.)
+
+  Check the data, then start the rest:
+    docker exec speakql-backend-db-1 psql -U speakql_owner -d northwind_dw -tAc `
+      "select count(*), sum(amount) from orders"          -> 378 | 11363772.76
+    docker exec speakql-backend-db-1 psql -U speakql_owner -d harbor_dw -tAc `
+      "select count(*), sum(amount) from orders"          -> 331 | 4173373.17
+    docker compose --profile local-llm up -d --build     # db, api (built here), llm
+    docker compose logs api                               # starts with no password error
+    docker compose exec -T llm ollama pull gemma3:4b      # = make pull-model, about 3 GB, once
+
+  Reindex both databases (= make reindex). The registry came back with the dump; this
+  confirms it matches the restored tables and keeps public columns and read-only marks:
+    docker compose exec -T api python scripts/reindex.py northwind_sales@northwind.co
+    docker compose exec -T api python scripts/reindex.py harbor_sales@harborsupply.co
+
+------------------------------------------------------------------------------------------
+4. VERIFY :8000
+------------------------------------------------------------------------------------------
+  curl.exe http://localhost:8000/api/health            all checks ok
+  docker compose exec -T api pytest                    = make test. Backend d6b1128 gave
+                                                        638 passed at the 24 Nov cutover
+  docker compose exec -T api pytest tests/test_privileges.py -v
+                                                        = make test-privileges. 16 passed then
+                                                        (the seven-assertion version, 22 tests,
+                                                        is on v61/5-internals)
+  python scripts/demo.py "What were total sales in November 2025?"
+                                                        headline 566,940.00
+  python scripts/demo.py                               = make demo: the eight suggested
+                                                        questions of §11.4, all 8 ending in an
+                                                        outcome. Compare with the 24 Nov captures
+                                                        in SpeakQL-backups\cutover-2026-11-24\
+                                                        verify\captures-11.4 (question 7 is a
+                                                        known wrong answer, D6; "the week of
+                                                        <date>" is a known limitation, D7).
+  The sign-in code is read from `docker compose logs api` (console mail mode).
+  The frontend then points at http://localhost:8000 as before.
+
+------------------------------------------------------------------------------------------
+5. THE STEP 3 TEST STACK (Backend-step3, ports 8001 and 5433)
+------------------------------------------------------------------------------------------
+  The compose file says `name: speakql-backend`, so EVERY command in Backend-step3 must
+  carry -p speakql-step3. Without it, the command acts on the :8000 stack.
+
+  cd $S\Backend-step3
+  Copy-Item .env.example .env, then edit .env (the last three lines are not in the
+  example; add them):
+      new SECRET_KEY and ENCRYPTION_KEY (different from each other and from Backend\.env)
+      new role passwords, and the DSNs to match
+      DB_PORT=5433
+      API_PORT=8001
+      COMPOSE_LLM_ENDPOINT=http://host.docker.internal:11434
+                               (it uses the :8000 stack's Gemma; it has no llm of its own)
+  docker compose -p speakql-step3 up -d db
+  docker compose -p speakql-step3 --profile setup run --rm bootstrap
+                               # a normal bootstrap: this stack may be reseeded
+  docker compose -p speakql-step3 up -d --build api
+  docker compose -p speakql-step3 exec -T api pytest                       # 671 passed on 24 Nov
+  docker compose -p speakql-step3 exec -T api pytest tests/test_privileges.py -v   # 22 passed
+  A fresh volume also tests what the old machine could not: the warehouses are created as
+  copies of speakql_template (Step 5 item 1).
+  Step 5 continues here with item 2. Heavy Gemma use on :8001 is kept low while the frontend
+  tests against :8000.
+
+------------------------------------------------------------------------------------------
+6. HOST PYTHON AND ML, FOR STEP 8 (make data / make evaluate)
+------------------------------------------------------------------------------------------
+  cd $S\Backend
+  py -3.13 -m venv .venv ; .\.venv\Scripts\Activate.ps1
+  pip install -r requirements.txt -r requirements-ml.txt    (CPU torch, from the extra index)
+  python -m ml.spider_prep     = the first half of make data. It downloads Spider: the
+                                 tables file from GitHub and xlangai/spider from Hugging Face,
+                                 into ml\data\spider (13 MB, ignored by git)
+  ml\data\synth is in git. Do not regenerate it (python -m ml.synth) unless Step 8 asks:
+  the splits must stay those Run 3 was measured on.
+  python -m ml.retriever_eval ; python -m ml.generator_eval   = make evaluate. The generator
+                                 evaluation runs its SQL as speakql_ro, using RO_DSN from
+                                 Backend\.env, so the :8000 database must be up on 5432
+  Training is not part of the move. The Hugging Face cache (ml\.huggingface, 320 MB) is
+  downloaded again only if a training run is ever started.
+
+------------------------------------------------------------------------------------------
+7. CUTOVER ORDER AFTER THE MOVE
+------------------------------------------------------------------------------------------
+  a. The frontend's 4b checkpoint 1 is merged into Frontend first. The app rejects fields it
+     does not know, so the API's new fields (D10 and later) must not reach :8000 before then.
+  b. Step 5 items 2 to 5 on v61/5-internals, tested on :8001, one approved commit each.
+     D14 (privilege assertions at startup) goes in with item 3; D15 (two-decimal headlines)
+     as its own small change.
+  c. With approval: merge v61/5-internals into Backend, rebuild the :8000 api, and bring
+     the database up to date without reseeding:
+        docker compose --profile setup run --rm --no-deps bootstrap bash scripts/bootstrap.sh --no-seed
+     (= make bootstrap-no-seed). Fingerprint every warehouse table before and after: no row
+     may change. Then the suite and the seven privilege assertions.
+
+THINGS THAT DO NOT MOVE (made again on the new machine)
+  Docker images and containers (rebuilt); the llm volume (Gemma pulled again);
+  the speakql-step3 database volume (bootstrapped again); ml\.huggingface; ml\data\spider;
+  ignored training logs in ml\results; the non-live checkpoints not needed by the threshold
+  sweep or the ablation (generator-run1, -run2, -random-cut, -unbalanced, archive-2026-09),
+  which stay on the old machine until Garv decides; Frontend\node_modules (npm install); every old .env (replaced by new ones).
