@@ -9,7 +9,7 @@ This is an existing project with working code. Continue it; do not redesign it.
 - `docs/backend-spec-v6.1.md` is SpeakQL Backend Specification v6.1. It wins over everything else, including the current code and `Backend/README.md`.
 - `docs/frontend-v6.1-changes.md` lists what changed in the Frontend Specification for v6.1.
 - `docs/coding-steps.md` is the work, step by step, in order.
-- The official PDFs are on the `Documents` branch. These Markdown files carry the same text. They, this file and `.claude/` live only in the `SpeakQL` folder, outside git.
+- The official PDFs are on the `Documents` branch. These Markdown files carry the same text. They, this file and `.claude/` live on the `Project-Notes` branch, checked out at `SpeakQL\Project-Notes` (Garv, 28 November 2026); the code branches never hold them.
 
 Where the code disagrees with the spec, change the code. Do not invent requirements. If the spec is unclear, contradicts itself, or says nothing about what you need, stop and ask Garv. Name the section (for example §7.4) whenever you explain a change.
 
@@ -95,4 +95,4 @@ Frontend, from `Frontend/`: `npm install`, `npm run dev` (Vite on port 5173), `n
 
 ## 8. No AI attribution
 
-No AI attribution in commits, pull requests, source files or docs: no Co-Authored-By trailers, no "Generated with" lines, no session links. `.claude/settings.json` in the `SpeakQL` folder and Garv's own Claude Code user settings switch Claude Code's own commit and pull-request attribution off. No Markdown file goes into any branch except the README.md files already there: this file, `docs/` (including `docs/results.md` from step 8) and `.claude/` stay in the `SpeakQL` folder, outside git. Don't change git config, hooks or editor settings about this unless Garv asks.
+No AI attribution in commits, pull requests, source files or docs: no Co-Authored-By trailers, no "Generated with" lines, no session links. `.claude/settings.json` in `SpeakQL\Project-Notes` and Garv's own Claude Code user settings switch Claude Code's own commit and pull-request attribution off. No Markdown file goes into any branch except the README.md files already there: this file, `docs/` (including `docs/results.md` from step 8) and `.claude/` stay on the `Project-Notes` branch (`SpeakQL\Project-Notes`), never in the code branches. Don't change git config, hooks or editor settings about this unless Garv asks.

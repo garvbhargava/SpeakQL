@@ -1,0 +1,7 @@
+# The watcher's working files: jobs, logs and transfers, never committed
+_runs/queue/
+_runs/queue-done/
+_runs/logs/
+_runs/pending/
+_runs/transfer/
+_runs/watcher-alive.txt

@@ -1,6 +1,6 @@
 #!/bin/bash
 # mkjob.sh <name> <body-file> : writes queue/<ts>-<name>.ps1 atomically
-name="$1"; body="$2"; runs="$HOME/mnt/SpeakQL/_runs"
+name="$1"; body="$2"; runs="$HOME/mnt/Projects/SpeakQL/Project-Notes/_runs"
 ts=$(date +%Y%m%d%H%M%S)
 tmp="$runs/queue/.$ts-$name.tmp"
 sed "s/^\$name    = '.*'/\$name    = '$name'/" "$runs/job-header.ps1" > "$tmp"

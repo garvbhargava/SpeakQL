@@ -3,7 +3,7 @@
 Paste this file (or attach it) at the start of a new chat in your own Claude account,
 with the line: **"This is the handoff for my project SpeakQL. Read it, then help me with …"**
 
-Written 27 November 2026, 20:00 IST. Evaluation (end-semester viva): **7 December 2026**.
+Written 27 November 2026; updated 28 November 2026, 18:50 IST (folder re-cloned, notes moved to the `Project-Notes` branch). Evaluation (end-semester viva): **7 December 2026**.
 
 ---
 
@@ -21,30 +21,34 @@ Kritant Poudnel. Mentor: Mr. Pankaj Dadure. Built to *SpeakQL Backend Specificat
 **GitHub:** `github.com/garvbhargava/SpeakQL` (keep `SpeakQL-private` too: it holds the trained
 model checkpoints, release `models-2026-11-24`, about 1.3 GB).
 
-| Branch | Holds | Latest commit (27 Nov) |
+| Branch | Holds | Latest commit (28 Nov) |
 |---|---|---|
 | `main` | The complete project (= Full-Stack + its own README) | `fad2f51` |
 | `Full-Stack` | `backend/` + `frontend/` + `docker-compose.yml` + `web/` | `bc2804e` |
 | `Backend` | FastAPI backend, models' code, SQL, 713 tests | `35d277a` |
 | `Frontend` | React 18 + Vite + Tailwind interface, 182 tests | `670e0a7` |
-| `Documents` | The PDFs (below) | `5a9d2c1` |
+| `Documents` | The PDFs (below), plus a copy of the notes | `91ddcd1` |
+| `Project-Notes` | `CLAUDE.md`, `docs/`, `Claude outputs/`, `.claude/`, the watcher scripts | latest on GitHub |
 
-**On the laptop:** `C:\Users\Garv\Desktop\Projects\SpeakQL\` — one folder, with one subfolder per
-branch (git worktrees of one repository; `Backend` holds the repository data, never delete it):
-`Backend`, `Backend-step3` (old branch `v61/8-qa`, merged, can be removed later), `Frontend`,
-`Full-Stack` (**the app you run**), `Documents`, plus `docs\`, `CLAUDE.md`, `.claude\` and `_runs\`
-(outside git).
+**On the laptop:** `C:\Users\Garv\Desktop\Projects\SpeakQL\` (cloned fresh on 28 November) — one
+folder, one subfolder per branch (git worktrees of one repository; `Backend` holds the repository
+data, never delete it): `Backend`, `Frontend`, `Full-Stack` (**the app you run**), `Documents`,
+`Project-Notes` (`CLAUDE.md`, `docs\`, `.claude\`, `Claude outputs\`, `_runs\`). Files git does not
+hold: the three `.env` files (`Backend\.env`, `Frontend\.env`, `Full-Stack\backend\.env`) and the
+two trained models in `Full-Stack\backend\ml\checkpoints` and `Backend\ml\checkpoints` (only the
+final retriever and generator; earlier training runs were not kept, the release in
+`SpeakQL-private` is the off-laptop copy).
 
 **Documents branch PDFs:** Architecture · Working Module (modules + full setup) · Presentation
 Guide · QA (testing and evaluation report) · Measured Figures Addendum · Backend Plan · Backend
 Specification · Complete Logic · Frontend Specification.
 
-**Notes outside git (`SpeakQL\docs\`):**
+**Notes (`SpeakQL\Project-Notes\docs\`, branch `Project-Notes`):**
 - `viva-notes.md` — the demo sheet, start-up steps, numbers to know, likely viva questions. **Read before the viva.**
 - `results.md` — every measured number and what it was measured on.
 - `decisions.md` — D1–D26, every departure from the spec and why (D23–D26 are the 27 Nov interface changes).
 - `backend-spec-v6.1.md`, `frontend-v6.1-changes.md`, `coding-steps.md` — the spec text.
-- `CLAUDE.md` (in `SpeakQL\`) — the rules any Claude session must follow on this project.
+- `CLAUDE.md` (in `SpeakQL\Project-Notes\`) — the rules any Claude session must follow on this project. Open Claude Code in `SpeakQL\Project-Notes`, or point it at this file, so it reads them.
 
 ## 3. How to run it
 
@@ -66,7 +70,7 @@ and type the **last** one (valid 5 minutes; only accounts that exist get a code)
 question before an audience arrives. Stop with `docker compose --profile local-llm down` (keeps
 data; never `down -v`, which deletes the database).
 
-**DBeaver** (to show the tables): connection already set up and saved — host `127.0.0.1`, port
+**DBeaver** (to show the tables): connection already set up and saved, and working — host `127.0.0.1`, port
 `5432`, database `northwind_dw`, user `speakql_ro` (read-only), password in
 `Full-Stack\backend\.env` (`RO_PASSWORD`), DBeaver time zone set to Asia/Kolkata.
 
@@ -112,8 +116,9 @@ upload drop area. Recorded as D23–D26; the PDFs and viva notes already match.
 
 **Optional clean-up (only if you choose; it deletes data):** the demo test runs left 8 databases
 `demo_sales_…` / `demo_visits_…` and 4 members `priya1126…@northwind.co`. Removing them makes the
-People screen and DBeaver tidier for the presentation. Also optional: remove the merged
-`v61/8-qa` worktree (`Backend-step3`) and old job files in `_runs\`.
+People screen and DBeaver tidier for the presentation.
+
+**Keep:** the `SpeakQL-private` repository (the only off-laptop copy of the trained models).
 
 **Not built (optional in the spec, say so if asked):** export, voice input, merge digests,
 thread history, activity screen; external databases cannot be demonstrated on one laptop (no
@@ -125,12 +130,13 @@ public host), the refusal at the host check is shown instead.
 - Work on a step branch from `Backend` or `Frontend`, test, merge with `--no-ff`, then bring into `Full-Stack` with `git subtree merge --prefix=backend|frontend`, then `main`. Never edit `Full-Stack` directly.
 - Never force-push, reset, rebase or rewrite history; no deletions without Garv's explicit yes; never run `make clean` / `down -v`.
 - Never show or commit secrets (`.env`); never send SQL to the interface.
+- Notes go on the `Project-Notes` branch only (Garv, 28 Nov), never in the code branches.
 - No AI attribution in commits, PRs, files or docs; no Markdown in branches except the READMEs.
 - Measured numbers only; never tune on the test or team-written sets.
 - `make` is not installed on the laptop: run the matching `docker compose` command.
 
 **How the previous sessions ran commands on the laptop:** a small PowerShell watcher,
-`_runs\watch.ps1`, ran job files that Claude dropped into `_runs\queue\` (logs in `_runs\logs\`).
-Start it with
-`powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Garv\Desktop\Projects\SpeakQL\_runs\watch.ps1`
+`Project-Notes\_runs\watch.ps1`, ran job files that Claude dropped into `_runs\queue\` (logs in
+`_runs\logs\`; these working folders are ignored by git). Start it with
+`powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Garv\Desktop\Projects\SpeakQL\Project-Notes\_runs\watch.ps1`
 if a new session uses the same method; otherwise, run commands yourself and paste the output.

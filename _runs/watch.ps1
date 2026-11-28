@@ -1,5 +1,5 @@
 # SpeakQL job watcher. Start it once and leave the window open:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Garv\Desktop\Projects\SpeakQL\_runs\watch.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Garv\Desktop\Projects\SpeakQL\Project-Notes\_runs\watch.ps1
 # The chat drops a job (a .ps1 file) into _runs\queue; this window runs it,
 # moves it to _runs\queue-done, and the job writes its log to _runs\logs,
 # which the chat reads. Jobs run one at a time, oldest first. Ctrl+C stops it.

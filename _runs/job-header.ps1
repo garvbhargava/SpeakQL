@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $name    = 'step8-fixes-merge'
-$runs    = 'C:\Users\Garv\Desktop\Projects\SpeakQL\_runs'
-$root    = Split-Path -Parent $runs
+$runs    = 'C:\Users\Garv\Desktop\Projects\SpeakQL\Project-Notes\_runs'
+$root    = 'C:\Users\Garv\Desktop\Projects\SpeakQL'
 $pending = Join-Path $runs 'pending'
 $logs    = Join-Path $runs 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
