@@ -113,7 +113,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
 
         {workbench && <Chart chart={answer.chart} rows={rows} />}
 
-        <Rows rows={rows} truncated={answer.truncated} incomplete={incomplete} pendingCells={answer.pending_cells} />
+        <RowsToggle rows={rows} truncated={answer.truncated} incomplete={incomplete} pendingCells={answer.pending_cells} />
 
         {incomplete?.rows && (
           <Gaps incomplete={incomplete} pendingCells={incomplete.pending_cells} onCorrected={onCorrected} />
@@ -127,6 +127,25 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
 
         <Feedback messageId={messageId} />
       </div>
+    </>
+  )
+}
+
+/** The rows behind the answer, closed by default: a quiet text link opens
+ *  and closes the table. Every row is still there, in both personas (A2). */
+function RowsToggle(props) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="block mt-4 mb-14 p-0 bg-transparent border-0 text-note text-ink2 underline underline-offset-2 hover:text-ink"
+      >
+        {open ? 'Hide the rows' : `Show the rows (${plural(props.rows.length, 'row')})`}
+      </button>
+      {open && <Rows {...props} />}
     </>
   )
 }
