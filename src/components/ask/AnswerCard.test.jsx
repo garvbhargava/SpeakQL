@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnswerCard, { sealOf } from './AnswerCard.jsx'
 import { SealFacts } from './Ladder.jsx'
@@ -29,11 +29,6 @@ function card(name, persona = 'workbench', props = {}) {
   return { ...view, terminal, done, text: () => view.container.textContent }
 }
 
-/** The rows behind an answer are closed by default; open them. */
-function showRows() {
-  fireEvent.click(screen.getByRole('button', { name: /^Show the rows/ }))
-}
-
 const OUTCOMES = [
   ['sales', 'answer'],
   ['lowconf', 'lowconf'],
@@ -54,7 +49,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     }
   })
 
-  it('answer, Workbench: the number, a chart, the explanation, the confidence and every row (A2, test 128)', () => {
+  it('answer, Workbench: the number, a chart, the explanation and the confidence (A2, test 128)', () => {
     const { text } = card('sales')
     expect(screen.getByTestId('headline').textContent).toBe('2 rows')
     expect(screen.getByTestId('chart').dataset.chart).toBe('bar')
@@ -62,33 +57,27 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.getByTestId('explanation').textContent).toContain('West had the highest sales')
     expect(text()).toMatch(/Confidence\s*0\.91/)
     expect(text()).toContain('1.8 s') // done.latency_ms (A3)
-    showRows()
-    const rows = within(screen.getByTestId('rows')).getAllByRole('row')
-    expect(rows).toHaveLength(3) // the header and both rows
-    expect(text()).toContain('482,140')
+    expect(text()).toContain('482,140') // on the chart's bars
     expect(text()).toContain('355,200')
   })
 
-  it('hides the rows by default, and shows them after "Show the rows"', () => {
-    card('sales')
-    expect(screen.queryByTestId('rows')).toBeNull()
-    const toggle = screen.getByRole('button', { name: 'Show the rows (2 rows)' })
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(toggle)
-    expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
-    expect(toggle.textContent).toBe('Hide the rows')
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(toggle)
-    expect(screen.queryByTestId('rows')).toBeNull()
+  it('renders no rows table and no "Show the rows" link, in either mode', () => {
+    for (const name of ['sales', 'gaps', 'crossorg']) {
+      for (const persona of ['workbench', 'readout']) {
+        const { container, unmount } = card(name, persona)
+        expect(screen.queryByTestId('rows')).toBeNull()
+        expect(screen.queryByRole('button', { name: /show the rows|hide the rows/i })).toBeNull()
+        expect(container.textContent).not.toContain('The rows behind this answer')
+        unmount()
+      }
+    }
   })
 
-  it('answer, Readout: no chart and no confidence, not one row fewer (A2, tests 63, 127)', () => {
+  it('answer, Readout: no chart and no confidence (A2, tests 63, 127)', () => {
     const { text } = card('sales', 'readout')
     expect(screen.queryByTestId('chart')).toBeNull()
     expect(text()).not.toMatch(/confidence/i)
     expect(text()).toContain('Chart withheld · data shown in full')
-    showRows()
-    expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
     expect(screen.getByTestId('explanation')).toBeTruthy()
   })
 
@@ -118,20 +107,12 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.queryByTestId('low-confidence')).toBeNull()
   })
 
-  it('marks the low-confidence number "Assumption made", and only that one (mockup)', () => {
+  it('marks the low-confidence number "Written by Gemma", and only that one', () => {
     const { unmount } = card('lowconf')
-    expect(screen.getByTestId('assumption-chip').textContent).toBe('Assumption made')
+    expect(screen.getByTestId('assumption-chip').textContent).toBe('Written by Gemma')
     unmount()
     card('sales')
     expect(screen.queryByTestId('assumption-chip')).toBeNull()
-  })
-
-  it('right-aligns the heading of a column of numbers (mockup)', () => {
-    card('sales')
-    showRows()
-    const heads = within(screen.getByTestId('rows')).getAllByRole('columnheader')
-    expect(heads[0].className).toContain('text-left') // region_name
-    expect(heads[1].className).toContain('text-right') // total_sales
   })
 
   it('says layer 3 would have refused a write too, and only for a write', () => {
@@ -199,8 +180,6 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
   it('another company: nothing comes back, and nothing confirms it exists (test 42)', () => {
     const { text } = card('crossorg')
     expect(screen.getByTestId('headline').textContent).toBe('0 rows')
-    showRows()
-    expect(text()).toContain('No rows came back.')
     expect(text()).not.toMatch(/Harbor/)
   })
 
@@ -216,69 +195,11 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
 })
 
 describe('display of real answers (step f)', () => {
-  const answerWith = (rows, extra = {}) => ({
-    terminal: {
-      type: 'answer',
-      payload: {
-        headline: rows.length === 1 ? 'no value' : `${rows.length} rows`,
-        rows,
-        truncated: false,
-        explanation: '',
-        seal: {
-          route: 'local', confidence: 0.99, escalated: false, latency_ms: 2100,
-          row_count: rows.length, used_pending: false, truncated: false,
-        },
-        ...extra,
-      },
-    },
-    done: { message_id: 30, latency_ms: 2100, thread_id: 5 },
-  })
-
-  it('shows an empty total as a muted dash, not a gap to fill', () => {
-    const { terminal, done } = answerWith([{ total_amount: null }])
-    render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
-    showRows()
-    expect(screen.queryByTestId('gap')).toBeNull()
-    expect(screen.getByTestId('empty').textContent).toBe('—')
-  })
-
-  it('marks a gap only in the column an incomplete answer is short of', () => {
-    const { terminal, done } = answerWith(
-      [
-        { shipment_id: 84117, carrier: null, units: null },
-        { shipment_id: 84119, carrier: 'Redline', units: 241 },
-      ],
-      { incomplete: { excluded_rows: 1, column: 'shipments.units' } },
-    )
-    render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
-    showRows()
-    expect(screen.getAllByTestId('gap')).toHaveLength(1) // units, row 84117
-    expect(screen.getAllByTestId('empty')).toHaveLength(1) // carrier, row 84117
-  })
-
-  it('shows numbers and dates for reading, from the data as sent', () => {
-    const { terminal, done } = answerWith([
-      { month: '2025-06-01T00:00:00+00:00', total_amount: 691965.72, orders: 1083 },
-      { month: '2025-04-01T00:00:00+00:00', total_amount: 188.5, orders: 12 },
-    ])
-    render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
-    showRows()
-    const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells).toEqual(['2025-06-01', '691,965.72', '1,083', '2025-04-01', '188.50', '12'])
-    expect(terminal.payload.rows[1].total_amount).toBe(188.5) // the data is unchanged
-  })
-
-  it('leaves a year column ungrouped in the table and on the chart', () => {
+  it('leaves a year column ungrouped on the chart', () => {
     const rows = [
       { year: 2025, quarter: 4, target_amount: 482140 },
       { year: 2026, quarter: 1, target_amount: 355200 },
     ]
-    const { terminal, done } = answerWith(rows)
-    render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
-    showRows()
-    const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells).toEqual(['2025', '4', '482,140', '2026', '1', '355,200'])
-    cleanup()
     render(<Chart chart={{ chart: 'bar', label_column: 'year', value_column: 'target_amount', reason: '' }} rows={rows} />)
     expect(screen.getByTestId('chart').textContent).toContain('2025')
     expect(screen.getByTestId('chart').textContent).not.toContain('2,025')

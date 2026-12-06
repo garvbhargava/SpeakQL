@@ -5,7 +5,7 @@ import Chip from '../Chip.jsx'
 import Strip from '../Strip.jsx'
 import Chart from './Chart.jsx'
 import Gaps from './Gaps.jsx'
-import { columnsOf, explanationOf, formatCell, isIncompleteColumn, outcomeOf } from '../../screens/ask/answer.js'
+import { explanationOf, outcomeOf } from '../../screens/ask/answer.js'
 
 /**
  * The answer card: the six outcomes of §4.4, each from the one terminal
@@ -90,7 +90,7 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
           </span>
           {seal.escalated && (
             <span data-testid="assumption-chip">
-              <Chip tone="awaiting">Assumption made</Chip>
+              <Chip tone="awaiting">Written by Gemma</Chip>
             </span>
           )}
         </div>
@@ -113,8 +113,6 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
 
         {workbench && <Chart chart={answer.chart} rows={rows} />}
 
-        <RowsToggle rows={rows} truncated={answer.truncated} incomplete={incomplete} pendingCells={answer.pending_cells} />
-
         {incomplete?.rows && (
           <Gaps incomplete={incomplete} pendingCells={incomplete.pending_cells} onCorrected={onCorrected} />
         )}
@@ -128,99 +126,6 @@ function Answer({ answer, outcome, persona, latencyMs, messageId, onCorrected })
         <Feedback messageId={messageId} />
       </div>
     </>
-  )
-}
-
-/** The rows behind the answer, closed by default: a quiet text link opens
- *  and closes the table. Every row is still there, in both personas (A2). */
-function RowsToggle(props) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="block mt-4 mb-14 p-0 bg-transparent border-0 text-note text-ink2 underline underline-offset-2 hover:text-ink"
-      >
-        {open ? 'Hide the rows' : `Show the rows (${plural(props.rows.length, 'row')})`}
-      </button>
-      {open && <Rows {...props} />}
-    </>
-  )
-}
-
-function Rows({ rows, truncated, incomplete, pendingCells = [] }) {
-  const columns = columnsOf(rows)
-  // A column of numbers is right-aligned, heading and cells alike (mockup).
-  const numeric = (c) => rows.some((r) => typeof r[c] === 'number')
-  return (
-    <section className="mt-4">
-      <div className="flex justify-between items-baseline gap-10 mb-8">
-        <h4 className="text-small font-semibold m-0">The rows behind this answer</h4>
-        <span className="font-mono text-eyebrow tracking-eyebrow uppercase text-ink3">
-          {truncated ? 'cut at the row limit' : plural(rows.length, 'row')}
-        </span>
-      </div>
-      {rows.length === 0 ? (
-        <Strip className="mb-14">No rows came back.</Strip>
-      ) : (
-        <div className="border border-rule rounded-r overflow-x-auto mb-14">
-          <table className="border-collapse w-full text-note" data-testid="rows">
-            <thead>
-              <tr>
-                {columns.map((c) => (
-                  <th
-                    key={c}
-                    className={
-                      'font-mono text-eyebrow tracking-caps uppercase text-ink3 font-normal px-12 py-8 bg-sunk ' +
-                      `border-b border-rule whitespace-nowrap ${numeric(c) ? 'text-right' : 'text-left'}`
-                    }
-                  >
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, i) => (
-                <tr key={i} className="[&:last-child>td]:border-b-0">
-                  {columns.map((c) => {
-                    const value = formatCell(row[c], c)
-                    const numeric = typeof row[c] === 'number'
-                    // §7.3, D10 gap 2: the member's own pending value, in purple.
-                    const pending = pendingCells.some((p) => p.row === i && p.column === c)
-                    return (
-                      <td
-                        key={c}
-                        className={`px-12 py-7 border-b border-rule whitespace-nowrap ${numeric ? 'font-mono text-right tabular-nums' : ''} ${pending ? 'text-pending font-medium' : ''}`}
-                        data-pending={pending || undefined}
-                      >
-                        {value ??
-                          // A gap (§7.1) is a missing value in the column the
-                          // answer is short of; any other empty cell is just
-                          // empty, and must not look like something to fill.
-                          (isIncompleteColumn(incomplete, c) ? (
-                            <span
-                              className="inline-block min-w-44 h-16 border-b-2 border-dashed border-caution align-middle"
-                              aria-label="no value"
-                              data-testid="gap"
-                            />
-                          ) : (
-                            <span className="text-ink3" aria-label="no value" data-testid="empty">
-                              —
-                            </span>
-                          ))}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
   )
 }
 
