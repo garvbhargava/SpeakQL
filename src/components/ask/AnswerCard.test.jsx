@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnswerCard, { sealOf } from './AnswerCard.jsx'
 import { SealFacts } from './Ladder.jsx'
@@ -27,6 +27,11 @@ function card(name, persona = 'workbench', props = {}) {
     </>,
   )
   return { ...view, terminal, done, text: () => view.container.textContent }
+}
+
+/** The rows behind an answer are closed by default; open them. */
+function showRows() {
+  fireEvent.click(screen.getByRole('button', { name: /^Show the rows/ }))
 }
 
 const OUTCOMES = [
@@ -57,10 +62,24 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.getByTestId('explanation').textContent).toContain('West had the highest sales')
     expect(text()).toMatch(/Confidence\s*0\.91/)
     expect(text()).toContain('1.8 s') // done.latency_ms (A3)
+    showRows()
     const rows = within(screen.getByTestId('rows')).getAllByRole('row')
     expect(rows).toHaveLength(3) // the header and both rows
     expect(text()).toContain('482,140')
     expect(text()).toContain('355,200')
+  })
+
+  it('hides the rows by default, and shows them after "Show the rows"', () => {
+    card('sales')
+    expect(screen.queryByTestId('rows')).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Show the rows (2 rows)' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
+    expect(toggle.textContent).toBe('Hide the rows')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('rows')).toBeNull()
   })
 
   it('answer, Readout: no chart and no confidence, not one row fewer (A2, tests 63, 127)', () => {
@@ -68,6 +87,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
     expect(screen.queryByTestId('chart')).toBeNull()
     expect(text()).not.toMatch(/confidence/i)
     expect(text()).toContain('Chart withheld · data shown in full')
+    showRows()
     expect(within(screen.getByTestId('rows')).getAllByRole('row')).toHaveLength(3)
     expect(screen.getByTestId('explanation')).toBeTruthy()
   })
@@ -108,6 +128,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
 
   it('right-aligns the heading of a column of numbers (mockup)', () => {
     card('sales')
+    showRows()
     const heads = within(screen.getByTestId('rows')).getAllByRole('columnheader')
     expect(heads[0].className).toContain('text-left') // region_name
     expect(heads[1].className).toContain('text-right') // total_sales
@@ -178,6 +199,7 @@ describe('AnswerCard: the six outcomes of §4.4', () => {
   it('another company: nothing comes back, and nothing confirms it exists (test 42)', () => {
     const { text } = card('crossorg')
     expect(screen.getByTestId('headline').textContent).toBe('0 rows')
+    showRows()
     expect(text()).toContain('No rows came back.')
     expect(text()).not.toMatch(/Harbor/)
   })
@@ -215,6 +237,7 @@ describe('display of real answers (step f)', () => {
   it('shows an empty total as a muted dash, not a gap to fill', () => {
     const { terminal, done } = answerWith([{ total_amount: null }])
     render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
+    showRows()
     expect(screen.queryByTestId('gap')).toBeNull()
     expect(screen.getByTestId('empty').textContent).toBe('—')
   })
@@ -228,6 +251,7 @@ describe('display of real answers (step f)', () => {
       { incomplete: { excluded_rows: 1, column: 'shipments.units' } },
     )
     render(<AnswerCard terminal={terminal} done={done} persona="workbench" />)
+    showRows()
     expect(screen.getAllByTestId('gap')).toHaveLength(1) // units, row 84117
     expect(screen.getAllByTestId('empty')).toHaveLength(1) // carrier, row 84117
   })
@@ -238,6 +262,7 @@ describe('display of real answers (step f)', () => {
       { month: '2025-04-01T00:00:00+00:00', total_amount: 188.5, orders: 12 },
     ])
     render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
+    showRows()
     const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
     expect(cells).toEqual(['2025-06-01', '691,965.72', '1,083', '2025-04-01', '188.50', '12'])
     expect(terminal.payload.rows[1].total_amount).toBe(188.5) // the data is unchanged
@@ -250,6 +275,7 @@ describe('display of real answers (step f)', () => {
     ]
     const { terminal, done } = answerWith(rows)
     render(<AnswerCard terminal={terminal} done={done} persona="readout" />)
+    showRows()
     const cells = within(screen.getByTestId('rows')).getAllByRole('cell').map((c) => c.textContent)
     expect(cells).toEqual(['2025', '4', '482,140', '2026', '1', '355,200'])
     cleanup()
