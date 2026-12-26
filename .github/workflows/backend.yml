@@ -1,0 +1,62 @@
+name: Backend tests
+
+on:
+  pull_request:
+    branches: [Backend]
+  push:
+    branches: [Backend]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      db:
+        image: postgres:15
+        env:
+          POSTGRES_USER: speakql_owner
+          POSTGRES_PASSWORD: speakql_dev_owner
+          POSTGRES_DB: speakql_meta
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U speakql_owner -d speakql_meta"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    # Test-only values for a database that is thrown away after the run.
+    env:
+      SPEAKQL_ENV: test
+      SECRET_KEY: ci-only-secret-key-not-for-real-use-000000
+      ENCRYPTION_KEY: ci-only-encryption-key-not-for-real-use-00
+      META_DSN: postgresql+psycopg://speakql_app:app_dev@localhost:5432/speakql_meta
+      RO_DSN: postgresql+psycopg://speakql_ro:ro_dev@localhost:5432/northwind_dw
+      WRITE_DSN: postgresql+psycopg://speakql_write:write_dev@localhost:5432/northwind_dw
+      EDITS_DSN: postgresql+psycopg://speakql_edits_rw:edits_dev@localhost:5432/northwind_dw
+      UPLOADS_DSN: postgresql+psycopg://speakql_upload_ddl:upload_dev@localhost:5432/speakql_uploads
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt numpy
+
+      # The owner login is given to this one step only. A privilege test
+      # fails if the tests can see it.
+      - name: Set up the databases
+        env:
+          SPEAKQL_OWNER_DSN: postgresql://speakql_owner:speakql_dev_owner@localhost:5432/postgres
+        run: bash scripts/bootstrap.sh
+
+      - name: Run tests
+        run: pytest -rs
