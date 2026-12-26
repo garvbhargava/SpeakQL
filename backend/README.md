@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![sqlglot](https://img.shields.io/badge/validator-sqlglot-8A2BE2)](https://github.com/tobymao/sqlglot)
 [![Gemma](https://img.shields.io/badge/LLM-gemma3%3A4b-4A9EFF)](https://ollama.com/library/gemma3)
-[![Tests](https://img.shields.io/badge/tests-693-3FD68B)](#testing)
+[![Tests](https://img.shields.io/badge/tests-716-3FD68B)](#testing)
 
 `Backend` · [`Frontend`](https://github.com/garvbhargava/SpeakQL/tree/Frontend) · [`Full-Stack`](https://github.com/garvbhargava/SpeakQL/tree/Full-Stack) · [`main`](https://github.com/garvbhargava/SpeakQL/tree/main)
 
@@ -613,7 +613,7 @@ make test               # the whole suite, inside the api container
 make test-privileges    # the Postgres assertions, against the live database
 ```
 
-**693 tests.** Most run anywhere, without a database:
+**716 tests.** Most run anywhere, without a database:
 
 | Suite | Covers |
 |---|---|
